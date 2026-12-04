@@ -49,10 +49,10 @@ ln -sf "${NDK_BIN}/clang" "${WORKDIR}/bin/cc"
 ln -sf "${NDK_BIN}/clang++" "${WORKDIR}/bin/c++"
 export PATH="${WORKDIR}/bin:${NDK_BIN}:${PATH}"
 
-COMMON_FLAGS="-D__ANDROID__ -O3 -march=armv8.6-a+fp16 -mtune=cortex-x4 -fno-plt -flto=thin -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+COMMON_FLAGS="-D__ANDROID__ -O3 -march=armv8.6-a+fp16 -mtune=cortex-x4 -fno-plt -fno-semantic-interposition -fomit-frame-pointer -ffunction-sections -fdata-sections -flto=full -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 export CFLAGS="${COMMON_FLAGS}"
 export CXXFLAGS="${COMMON_FLAGS}"
-export LDFLAGS="-fuse-ld=lld -flto=thin"
+export LDFLAGS="-fuse-ld=lld -flto=full -Wl,-O3,--icf=safe,--gc-sections"
 
 cat <<CROSS > android-aarch64.txt
 [binaries]
@@ -128,7 +128,7 @@ cat <<META > "${OUT_STAGE}/meta.json"
 {
   "schemaVersion": 1,
   "name": "Turnip-8Gen3-Peanuts-${GITHASH}",
-  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Snapdragon 8 Gen 3 (ARMv9.2-A, tune=cortex-x4, O3, ThinLTO, KGSL-only, ndebug).",
+  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Snapdragon 8 Gen 3 (ARMv9.2-A, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).",
   "author": "Alliance-Sky",
   "packageVersion": "1",
   "vendor": "Mesa",

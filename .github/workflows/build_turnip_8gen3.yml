@@ -51,6 +51,6 @@ jobs:
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Turnip 8 Gen 3 Peanuts (${GITHASH})" \
-            --notes "Built from Mesa \`${GITHASH}\` with \`-O3 -march=armv9.2-a -mtune=cortex-x4 -fno-plt -flto=thin\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29. Verified flat Adrenotools layout for Peanuts Native." \
+            --notes "Built from Mesa \`${GITHASH}\` with \`-O3 -march=armv9.2-a -mtune=cortex-x4 -fno-plt -flto=full -Wl,-O3,--icf=safe,--gc-sections\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29. Verified flat Adrenotools layout for Peanuts Native." \
             "${ZIP_FILE}"
             
