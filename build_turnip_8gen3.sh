@@ -42,14 +42,14 @@ sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/
 
 # 5. Toolchain & Snapdragon 8 Gen 3 flags
 #    8 Gen 3 cluster = 1x Cortex-X4 + 5x Cortex-A720 + 2x Cortex-A520 (all ARMv9.2-A).
-#    -march=armv9.2-a is valid on all 8 cores; -mtune=cortex-x4 tunes scheduling for the prime core.
+#    -march=armv8.2-a+fp16+dotprod+i8mm+bf16 is valid on all 8 cores; -mtune=cortex-x4 tunes scheduling for the prime core.
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
 mkdir -p "${WORKDIR}/bin"
 ln -sf "${NDK_BIN}/clang" "${WORKDIR}/bin/cc"
 ln -sf "${NDK_BIN}/clang++" "${WORKDIR}/bin/c++"
 export PATH="${WORKDIR}/bin:${NDK_BIN}:${PATH}"
 
-COMMON_FLAGS="-D__ANDROID__ -O3 -march=armv9.2-a -mtune=cortex-x4 -fno-plt -flto=thin -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+COMMON_FLAGS="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod+i8mm+bf16 -mtune=cortex-x4 -fno-plt -flto=thin -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 export CFLAGS="${COMMON_FLAGS}"
 export CXXFLAGS="${COMMON_FLAGS}"
 export LDFLAGS="-fuse-ld=lld -flto=thin"
@@ -67,7 +67,7 @@ pkg-config = ['env', 'PKG_CONFIG_LIBDIR=${NDK_BIN}/pkg-config', '/usr/bin/pkg-co
 [host_machine]
 system = 'android'
 cpu_family = 'aarch64'
-cpu = 'armv9.2-a'
+cpu = 'armv8'
 endian = 'little'
 CROSS
 
