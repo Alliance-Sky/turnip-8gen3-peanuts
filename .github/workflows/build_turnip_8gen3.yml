@@ -1,0 +1,56 @@
+name: Build Turnip 8 Gen 3 (Peanuts Native)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesa_ref:
+        description: "Mesa commit/tag/branch (default: 2648b2059f = Turnip 27.0.0-R2)"
+        required: true
+        default: "2648b2059f"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ 2>/dev/null || true; } | xargs -r sudo rm -f
+          sudo apt-get update || { sleep 15; sudo apt-get update; }
+          sudo apt-get install -y \
+            clang lld llvm ccache ninja-build patchelf unzip flex bison git \
+            perl python3-pip glslang-tools curl zip patch pkg-config
+          pip3 install --break-system-packages meson mako pyyaml
+
+      - name: Build Turnip (8 Gen 3)
+        env:
+          MESA_REF: ${{ github.event.inputs.mesa_ref }}
+        run: |
+          chmod +x build_turnip_8gen3.sh
+          ./build_turnip_8gen3.sh
+
+      - name: Upload Adrenotools ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnip-8gen3-peanuts
+          path: turnip_workdir/Turnip-8Gen3-Peanuts-*.zip
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ZIP_FILE="$(ls turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
+          GITHASH="$(git -C turnip_workdir/mesa rev-parse --short=10 HEAD)"
+          TAG="turnip-8gen3-${GITHASH}-r${{ github.run_number }}"
+          gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Turnip 8 Gen 3 Peanuts (${GITHASH})" \
+            --notes "Built from Mesa \`${GITHASH}\` with \`-O3 -march=armv9.2-a -mtune=cortex-x4 -fno-plt -flto=thin\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29. Verified flat Adrenotools layout for Peanuts Native." \
+            "${ZIP_FILE}"
+            
