@@ -35,6 +35,25 @@ cd "${SRC_DIR}"
 grep -q "kgsl_syncobj_merge(struct tu_device \*device" src/freedreno/vulkan/tu_knl_kgsl.cc \
   || { echo "ERROR: Mesa ref ${MESA_REF} lacks upstream kgsl_syncobj_merge fix (MR 44838)"; exit 1; }
 
+# 3b. Cherry-pick verified upstream perf & occlusion-query commits onto 2648b2059f
+if [ "$(git rev-parse --short=10 HEAD)" = "2648b2059f" ]; then
+  CHERRY_PICKS=(
+    88b01a7c  # tu: Dirty shader consts on set bind only if shaders use set base addrs
+    5de9701e  # tu: Don't load dynamic descriptor offsets for the empty FS
+    9f257897  # tu,freedreno: Move CS workgroup tile height to an ir3 helper
+    38c71656  # tu,freedreno: Speed up 3D image writes in CS by disabling Z-first
+    be1c9063  # tu,freedreno: Align compute workgroup tiles to UBWC macrotiles
+    905c8390  # ir3: only fuse imad24 if the imul24 is only used by iadd
+    35043582  # ir3: fuse umad24
+    62c89fff  # tu: Write occlusion query availability after the accumulated result
+    98d11362  # tu: Wait for pending occlusion query writes before resetting the query
+  )
+  for sha in "${CHERRY_PICKS[@]}"; do
+    echo "Cherry-picking ${sha}..."
+    git cherry-pick --no-commit "${sha}"
+  done
+fi
+
 # 4. NDK r29 compatibility fixes
 sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true
 sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
