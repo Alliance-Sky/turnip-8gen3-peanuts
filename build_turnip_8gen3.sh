@@ -151,7 +151,207 @@ if [ "${VARIANT}" = "gen8" ]; then
     git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
     echo "Applying scoped (Gen8) 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
     git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +61 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+
+    # Audited Gen8 community stability fixes (Banners-Turnip / StevenMXZ / WinNative):
+    # 1) Keep a8xx_base supports_double_threadsize=False (fixes 660/660 A830 subgroup compute fails)
+    # 2) Emit GRAS_LRZ_COLOR_COMP_MASK in A8xx blend state (LRZ color-mask correctness)
+    # 3) Fetch A8xx IB command streams through a KGSL VBO alias (prevents random A8xx GPU hangs)
+    python3 - <<'PY'
+from pathlib import Path
+
+# 1) a8xx_base supports_double_threadsize = False
+p_dev = Path("src/freedreno/common/freedreno_devices.py")
+s_dev = p_dev.read_text(encoding="utf-8")
+a = s_dev.find("a8xx_base = GPUProps(")
+b = s_dev.find("\na8xx_base_raw_magic_regs", a)
+assert a >= 0 and b >= 0, "a8xx_base block not found"
+blk = s_dev[a:b]
+assert blk.count("supports_double_threadsize = True,") == 1, "supports_double_threadsize anchor mismatch"
+s_dev = s_dev[:a] + blk.replace("supports_double_threadsize = True,", "supports_double_threadsize = False,", 1) + s_dev[b:]
+compile(s_dev, str(p_dev), "exec")
+p_dev.write_text(s_dev, encoding="utf-8")
+print("Patched (Gen8): a8xx_base supports_double_threadsize = False")
+
+# 2) A8XX GRAS_LRZ_COLOR_COMP_MASK in tu_pipeline.cc
+p_pipe = Path("src/freedreno/vulkan/tu_pipeline.cc")
+s_pipe = p_pipe.read_text(encoding="utf-8")
+edits = [
+    (
+        "      MAX2(cb->attachment_count, 1) : cb->attachment_count;\n"
+        "   return 8 + 5 * num_rts;\n",
+        "      MAX2(cb->attachment_count, 1) : cb->attachment_count;\n"
+        "   return 8 + (CHIP >= A8XX ? 2 : 0) + 5 * num_rts;\n",
+    ),
+    (
+        "   unsigned num_remapped_rts = 0;\n"
+        "   for (unsigned i = 0; i < num_rts; i++) {\n",
+        "   unsigned num_remapped_rts = 0;\n"
+        "   uint32_t lrz_color_comp_mask = 0;\n"
+        "   for (unsigned i = 0; i < num_rts; i++) {\n",
+    ),
+    (
+        "      if ((cb->color_write_enables & (1u << i)) && i < cb->attachment_count) {\n"
+        "         const enum a3xx_rb_blend_opcode color_op",
+        "      if ((cb->color_write_enables & (1u << i)) && i < cb->attachment_count) {\n"
+        "         if (CHIP >= A8XX && remapped_idx < 8)\n"
+        "            lrz_color_comp_mask |= (att->write_mask & 0xf) << (remapped_idx * 4);\n"
+        "         const enum a3xx_rb_blend_opcode color_op",
+    ),
+    (
+        "   tu_cs_emit_regs(cs, A6XX_RB_PS_MRT_CNTL(.mrt = num_remapped_rts));\n"
+        "}\n",
+        "   tu_cs_emit_regs(cs, A6XX_RB_PS_MRT_CNTL(.mrt = num_remapped_rts));\n"
+        "   if (CHIP >= A8XX)\n"
+        "      tu_cs_emit_regs(cs, GRAS_LRZ_COLOR_COMP_MASK(CHIP, .dword = lrz_color_comp_mask));\n"
+        "}\n",
+    ),
+]
+for old, new in edits:
+    assert s_pipe.count(old) == 1, f"GRAS_LRZ_COLOR_COMP_MASK anchor not unique: {old[:50]}"
+    s_pipe = s_pipe.replace(old, new, 1)
+p_pipe.write_text(s_pipe, encoding="utf-8")
+print("Patched (Gen8): A8XX GRAS_LRZ_COLOR_COMP_MASK in tu_pipeline.cc")
+PY
+
+    echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
+    git apply <<'A8XX_VBO_PATCH'
+diff --git a/src/freedreno/vulkan/tu_knl.h b/src/freedreno/vulkan/tu_knl.h
+index 27f035ff..6e72ffab 100644
+--- a/src/freedreno/vulkan/tu_knl.h
++++ b/src/freedreno/vulkan/tu_knl.h
+@@ -57,6 +57,9 @@ struct tu_bo {
+     * export file descriptor.
+     */
+    int shared_fd;
++
++   /* Virtual BO the GPU accesses this BO through, or 0 if none. */
++   uint32_t alias_handle;
+ #endif
+ 
+    bool implicit_sync : 1;
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index a9998073..d76a9f9d 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -295,6 +295,95 @@ kgsl_align_flag(uint64_t align)
+    return 0;
+ }
+ 
++/* On A8XX, freeing IB memory with a plain GPUMEM_FREE_ID leads to GPU hangs,
++ * even when the GPU is idle. Fetching IBs through a virtual BO alias whose
++ * range is unbound before the memory is freed avoids them.
++ */
++static bool
++kgsl_bo_needs_alias(struct tu_device *dev, enum tu_bo_alloc_flags flags)
++{
++   return (flags & TU_BO_ALLOC_NO_32B_ROLLOVER) &&
++          dev->physical_device->has_sparse &&
++          dev->physical_device->info->chip >= A8XX;
++}
++
++static VkResult
++kgsl_bo_create_alias(struct tu_device *dev, struct tu_bo *bo, uint64_t align)
++{
++   int fd = dev->physical_device->local_fd;
++
++   struct kgsl_gpuobj_alloc alloc = {
++      .size = bo->size,
++      .flags = KGSL_MEMFLAGS_VBO | KGSL_MEMFLAGS_VBO_NO_MAP_ZERO |
++               kgsl_align_flag(align),
++   };
++
++   if (safe_ioctl(fd, IOCTL_KGSL_GPUOBJ_ALLOC, &alloc)) {
++      return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
++                       "GPUOBJ_ALLOC failed (%s)", strerror(errno));
++   }
++
++   struct kgsl_gpumem_get_info info = {
++      .id = alloc.id,
++   };
++
++   struct kgsl_gpumem_bind_range range = {
++      .length = bo->size,
++      .child_id = bo->gem_handle,
++      .op = KGSL_GPUMEM_RANGE_OP_BIND,
++   };
++
++   struct kgsl_gpumem_bind_ranges bind = {
++      .ranges = (uint64_t)(uintptr_t)&range,
++      .ranges_nents = 1,
++      .ranges_size = sizeof(range),
++      .id = alloc.id,
++   };
++
++   if (safe_ioctl(fd, IOCTL_KGSL_GPUMEM_GET_INFO, &info) ||
++       safe_ioctl(fd, IOCTL_KGSL_GPUMEM_BIND_RANGES, &bind)) {
++      VkResult result =
++         vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
++                   "binding IB alias failed (%s)", strerror(errno));
++
++      struct kgsl_gpumem_free_id req = {
++         .id = alloc.id,
++      };
++      safe_ioctl(fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
++      return result;
++   }
++
++   bo->alias_handle = alloc.id;
++   bo->iova = info.gpuaddr;
++   return VK_SUCCESS;
++}
++
++static void
++kgsl_bo_destroy_alias(struct tu_device *dev, struct tu_bo *bo)
++{
++   int fd = dev->physical_device->local_fd;
++
++   struct kgsl_gpumem_bind_range range = {
++      .length = bo->size,
++      .child_id = bo->gem_handle,
++      .op = KGSL_GPUMEM_RANGE_OP_UNBIND,
++   };
++
++   struct kgsl_gpumem_bind_ranges unbind = {
++      .ranges = (uint64_t)(uintptr_t)&range,
++      .ranges_nents = 1,
++      .ranges_size = sizeof(range),
++      .id = bo->alias_handle,
++   };
++
++   safe_ioctl(fd, IOCTL_KGSL_GPUMEM_BIND_RANGES, &unbind);
++
++   struct kgsl_gpumem_free_id req = {
++      .id = bo->alias_handle,
++   };
++   safe_ioctl(fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
++}
++
+ static VkResult
+ kgsl_bo_init(struct tu_device *dev,
+              struct vk_object_base *base,
+@@ -386,6 +475,10 @@ kgsl_bo_init(struct tu_device *dev,
+       result = kgsl_sparse_vma_map(dev, lazy_vma, bo, 0);
+    } else if (flags & TU_BO_ALLOC_REPLAYABLE) {
+       result = kgsl_bo_user_map(dev, bo, client_iova);
++   } else if (kgsl_bo_needs_alias(dev, flags)) {
++      result = kgsl_bo_create_alias(dev, bo, align);
++      if (result != VK_SUCCESS)
++         kgsl_bo_finish(dev, bo);
+    }
+ 
+    if (result != VK_SUCCESS)
+@@ -522,6 +615,9 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
+ 
+    TU_RMV(bo_destroy, dev, bo);
+ 
++   if (bo->alias_handle)
++      kgsl_bo_destroy_alias(dev, bo);
++
+    struct kgsl_gpumem_free_id req = {
+       .id = bo->gem_handle
+    };
+A8XX_VBO_PATCH
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +64 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -233,7 +433,73 @@ else
     git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
     echo "Applying scoped 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
     git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
-    CHERRY_NOTE=" +60 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
+
+    # Audited A6xx/A7xx perf & stability fixes (Mesa MR 46926 / Banners-Turnip / StevenMXZ / WinNative):
+    # 1) Mesa MR 46926: narrow A630/A650 D32S8 LATE_Z workaround to stencil_test_enable (recovers A6xx perf)
+    # 2) Android FD740: enable_tp_ubwc_flag_hint=true (prevents UBWC UI/texture glitches on 8 Gen 2 / A740)
+    # 3) A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
+    python3 - <<'PY'
+import re
+from pathlib import Path
+
+# 1) Mesa MR 46926 (A6xx D32S8 LATE_Z narrowing)
+p_cmd = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
+s_cmd = p_cmd.read_text(encoding="utf-8")
+old_z = (
+    "   /* A630/A650 hangs with this combination of states. */\n"
+    "   if (CHIP == A6XX && zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&\n"
+    "       fs_kill_fragments)\n"
+    "      zmode = A6XX_LATE_Z;\n"
+)
+new_z = (
+    "   /* A630/A650 hangs with this combination of states (Mesa MR 46926: only with stencil test on). */\n"
+    "   if (CHIP == A6XX && zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&\n"
+    "       fs_kill_fragments && stencil_test_enable)\n"
+    "      zmode = A6XX_LATE_Z;\n"
+)
+assert s_cmd.count(old_z) == 1, "MR 46926 anchor not found in tu_cmd_buffer.cc"
+p_cmd.write_text(s_cmd.replace(old_z, new_z, 1), encoding="utf-8")
+print("Patched (A6xx): Mesa MR 46926 D32S8 LATE_Z narrowing")
+
+# 2) Android FD740 UBWC flag hint
+p_tu = Path("src/freedreno/vulkan/tu_device.cc")
+s_tu = p_tu.read_text(encoding="utf-8")
+old_ubwc = (
+    "      device->dev_info = info;\n"
+    "      device->info = &device->dev_info;\n"
+)
+new_ubwc = (
+    "      device->dev_info = info;\n"
+    "      device->info = &device->dev_info;\n"
+    "\n"
+    "#if DETECT_OS_ANDROID\n"
+    "      /* FD740v3 already enables the hint in the Mesa device table. */\n"
+    "      if (strcmp(fd_name, \"FD740\") == 0)\n"
+    "         device->dev_info.props.enable_tp_ubwc_flag_hint = true;\n"
+    "#endif\n"
+)
+assert s_tu.count(old_ubwc) == 1, "FD740 UBWC hint anchor not found in tu_device.cc"
+p_tu.write_text(s_tu.replace(old_ubwc, new_ubwc, 1), encoding="utf-8")
+print("Patched (A740): Android FD740 enable_tp_ubwc_flag_hint")
+
+# 3) A7xx gen1 (A720/A725/A730) quirks
+p_devs = Path("src/freedreno/common/freedreno_devices.py")
+s_devs = p_devs.read_text(encoding="utf-8")
+m = re.search(r"^a7xx_gen1 = GPUProps\(\n((?:[ \t]+.*\n|\n)*?)^[ \t]*\)", s_devs, re.M)
+assert m, "a7xx_gen1 block not found in freedreno_devices.py"
+body = m.group(1)
+for key in ("has_early_preamble", "has_scalar_predicates"):
+    rx = re.compile(rf"^([ \t]*{key}[ \t]*=[ \t]*)\w+", re.M)
+    if rx.search(body):
+        body = rx.sub(r"\g<1>False", body, count=1)
+    else:
+        body += f"        {key} = False,\n"
+s_devs = s_devs[:m.start(1)] + body + s_devs[m.end(1):]
+compile(s_devs, str(p_devs), "exec")
+p_devs.write_text(s_devs, encoding="utf-8")
+print("Patched (A7xx gen1): disabled has_early_preamble & has_scalar_predicates")
+PY
+    CHERRY_NOTE=" +63 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
