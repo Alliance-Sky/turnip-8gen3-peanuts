@@ -14,7 +14,7 @@ else
   SDK_VER="${SDK_VER:-33}"
   TARGET_MARCH="armv8.2-a+fp16+dotprod"
   TARGET_MTUNE="cortex-x4"
-  ARCH_DESC="${ARCH_DESC}"
+  ARCH_DESC="ARMv8.2-A+fp16+dotprod, tune=cortex-x4"
   PKG_PREFIX="Turnip-8Gen3-Peanuts"
 fi
 WORKDIR="${WORKDIR:-$(pwd)/turnip_workdir}"
