@@ -135,9 +135,8 @@ if [ "${VARIANT}" = "gen8" ]; then
       9fe3d908e  # ir3/sched: fix check for ready addr users
       f8f832edd  # ir3/sched: add ir to ctx
       9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
-      # Additional 4 audited A8xx-safe ir3/tu perf & robustness cherry-picks
-      d30ddc5d   # ir3: implement umul_32x16
-      4381ad6f   # ir3: disable imul -> umul_16x16 optimization (enables umad24 fusion)
+      # Additional 3 audited A8xx-safe nir/ir3/tu perf & robustness cherry-picks
+      fa252c1c   # nir/lower_idiv: add an fp32 correction path for 32-bit udiv (prereq for 6259aefc)
       6259aefc   # ir3: use the fp32 udiv correction path (A830-verified, 31->17 ops)
       c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
       # Additional 6 audited A8xx-safe ir3/tu perf & stability cherry-picks
@@ -576,7 +575,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +71 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +70 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -640,12 +639,10 @@ else
       9fe3d908e  # ir3/sched: fix check for ready addr users
       f8f832edd  # ir3/sched: add ir to ctx
       9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
-      # Additional 8 audited tu/ir3 perf, A740 quirk & robustness cherry-picks
+      # Additional 6 audited tu/nir/ir3 perf, A740 quirk & robustness cherry-picks
       573625ed   # freedreno/common: Convert has_rt_workaround to quirk (prereq for 2cf3bd78/c6032750)
       2cf3bd78   # tu: Point to tu_program_state instead of copying it (~9 KB saved per pipeline bind)
-      d30ddc5d   # ir3: implement umul_32x16
-      dbb6d6d9   # ir3: fuse 8/16bit imad
-      4381ad6f   # ir3: disable imul -> umul_16x16 optimization (enables umad24 fusion)
+      fa252c1c   # nir/lower_idiv: add an fp32 correction path for 32-bit udiv (prereq for 6259aefc)
       6259aefc   # ir3: use the fp32 udiv correction path
       c6032750   # ir3/a7xx: Add and handle QCTDD11168486_ep_ldc_k_sync quirk (A740)
       c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
@@ -724,7 +721,7 @@ compile(s_devs, str(p_devs), "exec")
 p_devs.write_text(s_devs, encoding="utf-8")
 print("Patched (A7xx gen1): disabled has_early_preamble & has_scalar_predicates")
 PY
-    CHERRY_NOTE=" +63 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +61 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
