@@ -164,9 +164,7 @@ else
       497c9e9e  # tu: Use the empty FS when linking without a fragment shader library
       7e40a350  # ir3/ra: compare reloaded defs when merging live-in predicates
       a4a7807c  # ir3/legalize: keep (ss)/(sy) of jumps removed by opt_jump
-      # Additional 21 audited A6xx/A7xx shader perf, quirk & hazard fixes
-      d30ddc5d  # ir3: implement umul_32x16
-      dbb6d6d9  # ir3: fuse 8/16bit imad
+      # Additional 19 audited A6xx/A7xx shader perf, quirk & hazard fixes
       3fb7bed4  # ir3: run late algebraic to a fixed point in ir3_context_init
       15d4459e  # tu/a6xx: Add and handle QCTDD05884411_stencil_toggle quirk
       07f3b0b4  # tu/a6xx: Limit combined image sampler preload to 16 per stage
@@ -191,7 +189,7 @@ else
       echo "Cherry-picking ${sha}..."
       git cherry-pick --no-commit "${sha}"
     done
-    CHERRY_NOTE=" +46 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
+    CHERRY_NOTE=" +44 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
