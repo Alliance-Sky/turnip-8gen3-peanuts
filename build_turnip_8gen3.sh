@@ -135,6 +135,11 @@ if [ "${VARIANT}" = "gen8" ]; then
       9fe3d908e  # ir3/sched: fix check for ready addr users
       f8f832edd  # ir3/sched: add ir to ctx
       9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
+      # Additional 4 audited A8xx-safe ir3/tu perf & robustness cherry-picks
+      d30ddc5d   # ir3: implement umul_32x16
+      4381ad6f   # ir3: disable imul -> umul_16x16 optimization (enables umad24 fusion)
+      6259aefc   # ir3: use the fp32 udiv correction path (A830-verified, 31->17 ops)
+      c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
@@ -142,7 +147,11 @@ if [ "${VARIANT}" = "gen8" ]; then
     done
     echo "Applying scoped (Gen8) ce116a018 (tu: Drop CCU depth invalidation on occlusion query end)..."
     git diff ce116a018^ ce116a018 -- src/freedreno/vulkan/tu_query_pool.cc | git apply
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +55 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    echo "Applying scoped (Gen8) 245fb9d0 (tu: mark dynamic descriptor sizes of empty shaders unknown)..."
+    git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
+    echo "Applying scoped (Gen8) 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
+    git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +61 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -206,12 +215,25 @@ else
       9fe3d908e  # ir3/sched: fix check for ready addr users
       f8f832edd  # ir3/sched: add ir to ctx
       9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
+      # Additional 8 audited tu/ir3 perf, A740 quirk & robustness cherry-picks
+      573625ed   # freedreno/common: Convert has_rt_workaround to quirk (prereq for 2cf3bd78/c6032750)
+      2cf3bd78   # tu: Point to tu_program_state instead of copying it (~9 KB saved per pipeline bind)
+      d30ddc5d   # ir3: implement umul_32x16
+      dbb6d6d9   # ir3: fuse 8/16bit imad
+      4381ad6f   # ir3: disable imul -> umul_16x16 optimization (enables umad24 fusion)
+      6259aefc   # ir3: use the fp32 udiv correction path
+      c6032750   # ir3/a7xx: Add and handle QCTDD11168486_ep_ldc_k_sync quirk (A740)
+      c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
       git cherry-pick --no-commit "${sha}"
     done
-    CHERRY_NOTE=" +50 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
+    echo "Applying scoped 245fb9d0 (tu: mark dynamic descriptor sizes of empty shaders unknown)..."
+    git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
+    echo "Applying scoped 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
+    git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
+    CHERRY_NOTE=" +60 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
@@ -257,6 +279,9 @@ PY
 sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true
 sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
 sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/vulkan/runtime/vk_android.c || true
+
+# 4b. Keep exported guest memory alias active (avoid KGSL placed-map instability) when android-strict=false
+sed -i 's/\.EXT_map_memory_placed = true,/.EXT_map_memory_placed = false,/g' src/freedreno/vulkan/tu_device.cc
 
 # 5. Toolchain & Peanuts Native tuned flags
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
@@ -312,6 +337,7 @@ meson setup build-android-aarch64 \
   -Dplatforms=android \
   -Dplatform-sdk-version="${SDK_VER}" \
   -Dandroid-stub=true \
+  -Dandroid-strict=false \
   -Dandroid-libbacktrace=disabled \
   -Dgallium-drivers= \
   -Dvulkan-drivers=freedreno \
