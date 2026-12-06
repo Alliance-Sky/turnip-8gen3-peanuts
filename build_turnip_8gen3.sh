@@ -181,9 +181,9 @@ ninja -C build-android-aarch64 install
 SO_PATH="${STAGE_DIR}/lib/libvulkan_freedreno.so"
 [ -f "${SO_PATH}" ] || { echo "ERROR: libvulkan_freedreno.so not built"; exit 1; }
 
-# 5b. Verify ICD export and clean NDK-only dynamic dependencies for libadrenotools
-"${NDK_BIN}/llvm-readelf" --dyn-syms "${SO_PATH}" | grep -q "vk_icdGetInstanceProcAddr" \
-  || { echo "ERROR: vk_icdGetInstanceProcAddr missing from ${SO_PATH}"; exit 1; }
+# 5b. Verify Android Vulkan HAL export (HMI) and clean NDK-only dynamic dependencies for libadrenotools
+"${NDK_BIN}/llvm-readelf" --dyn-syms "${SO_PATH}" | grep -Eq "\b(HMI|vk_icdGetInstanceProcAddr)\b" \
+  || { echo "ERROR: Android Vulkan HAL symbol (HMI) missing from ${SO_PATH}"; exit 1; }
 echo "Dynamic dependencies (DT_NEEDED):"
 "${NDK_BIN}/llvm-readelf" -d "${SO_PATH}" | grep NEEDED || true
 
