@@ -2,17 +2,22 @@
 
 Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanuts Native** on Qualcomm Adreno GPUs (`DriverZip` / `GpuDriver` / `libadrenotools`).
 
-## Peanuts Native Tunings
-- **Default Mesa ref:** `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 25 audited upstream Turnip/ir3 stability, perf & occlusion-query cherry-picks
-- **Adreno 7xx GPU clock floor fix:** Adds `KGSL_CONTEXT_PWR_CONSTRAINT` (with fallback) in `kgsl_submitqueue_new()` so Peanuts Native's `DM_VK_GPU_FLOOR` (`KGSL_PROP_PWR_CONSTRAINT`) actually raises GPU clocks on Gen 7 hwsched kernels (Snapdragon 8 Gen 2 / 8 Gen 3 / 8s Gen 3 / 7 Gen 3) without root
-- **CPU & LTO flags:** `-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-semantic-interposition -fomit-frame-pointer -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed` (crash-free across Snapdragon 865/888/7/7s/8s/8 Gen 1–3/8 Elite; strict IEEE FP preserved)
-- **Meson:** Vulkan-only KGSL (`-Dbuildtype=release -Db_ndebug=true -Dstrip=true -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl`, with GL/GLES/EGL/GLX/GBM/LLVM/Perfetto/gpuvis/libunwind/valgrind/tests disabled; `SDK_VER=33` / `minApi: 33`)
+## Release Variants
+- **`Turnip-8Gen3-Peanuts-*.zip` (Adreno 6xx / 7xx ONLY):**
+  - **GPUs:** Snapdragon 8 Gen 3 (750), 8s Gen 3 (735), 8 Gen 2 (740), 8 Gen 1 / 8+ Gen 1 (730), 7+ Gen 2/3 (725/732), 7 Gen 3 (720), 865/870/888 (650/660)
+  - **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 25 audited upstream `tu`/`ir3` stability, perf & occlusion-query cherry-picks
+  - **Flags:** `-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -flto=full -Wl,-O3,--lto-O3` (`SDK_VER=33` / `minApi: 33`)
+- **`Turnip-Gen8-Peanuts-*.zip` (Adreno 8xx / Gen 8):**
+  - **GPUs:** Snapdragon 8 Elite (Adreno 830), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 / 7s Gen 4 / 6 Gen 4 (810/812), Adreno 829
+  - **Base:** [`whitebelyash/mesa-unified`](https://github.com/whitebelyash/mesa-unified) (`turnip/gen8`, the Gen 8 stack behind Turnip Gen8 V39) + Peanuts Native tunings
+  - **Flags:** `-O3 -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 -flto=full -Wl,-O3,--lto-O3` (`SDK_VER=34` / `minApi: 34`, no SVE/SVE2)
+
+## Peanuts Native Tunings (Both Variants)
+- **GPU clock floor fix:** Adds `KGSL_CONTEXT_PWR_CONSTRAINT` (with fallback) in `kgsl_submitqueue_new()` so Peanuts Native's `DM_VK_GPU_FLOOR` (`KGSL_PROP_PWR_CONSTRAINT`) raises GPU clocks natively without root
+- **Vulkan-only KGSL Meson strip:** `-Dbuildtype=release -Db_ndebug=true -Dstrip=true -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl`, with GL/GLES/EGL/GLX/GBM/LLVM/Perfetto/gpuvis/libunwind/valgrind/tests disabled; strict IEEE FP preserved
 - **Verification & Packaging:** Checks `HMI` (Android Vulkan HAL) export, `DT_NEEDED` deps, and `meta.json` before creating flat Adrenotools ZIPs
-- **Release Variants:**
-  - `Turnip-8Gen3-Peanuts-*.zip`: Standard build for Adreno 6xx / 7xx & 830 (`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4`, API 33)
-  - `Turnip-A810-825-Peanuts-*.zip`: Exclusively tuned for Adreno 810/812/825 — SD 7s Gen 3, 7s Gen 4, 6 Gen 4, 8s Gen 4 (`-march=armv8.6-a+fp16+dotprod -mtune=cortex-a720`, API 34, KGSL chip IDs + Mesa `main` VPC buffer sizes)
 
 ## Usage
-1. Go to **Actions → Build Turnip 8 Gen 3 (Peanuts Native) → Run workflow**.
-2. Download the `.zip` from the GitHub Release (or workflow artifact).
+1. Go to **Actions → Build Turnip (Peanuts Native) → Run workflow**.
+2. Download the matching `.zip` for your GPU from the GitHub Release (or workflow artifact).
 3. In **Peanuts Native**: **Settings → GPU driver → Install… → Pick a zip…** and select the downloaded `.zip`.

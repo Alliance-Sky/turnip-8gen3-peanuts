@@ -1,10 +1,10 @@
-name: Build Turnip 8 Gen 3 (Peanuts Native)
+name: Build Turnip (Peanuts Native)
 
 on:
   workflow_dispatch:
     inputs:
       mesa_ref:
-        description: "Mesa commit/tag/branch (default: 2648b2059f = Turnip 27.0.0-R2)"
+        description: "Mesa commit/tag/branch for Adreno 6xx/7xx (default: 2648b2059f = Turnip 27.0.0-R2)"
         required: true
         default: "2648b2059f"
 
@@ -38,18 +38,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-turnip-8gen3-${{ github.event.inputs.mesa_ref }}-${{ hashFiles('build_turnip_8gen3.sh') }}
+          key: ccache-turnip-peanuts-${{ github.event.inputs.mesa_ref }}-${{ hashFiles('build_turnip_8gen3.sh') }}
           restore-keys: |
-            ccache-turnip-8gen3-${{ github.event.inputs.mesa_ref }}-
-            ccache-turnip-8gen3-
+            ccache-turnip-peanuts-${{ github.event.inputs.mesa_ref }}-
+            ccache-turnip-peanuts-
 
-      - name: Build Turnip (Standard + A810/812/825)
+      - name: Build Turnip (Adreno 6xx/7xx + Gen 8)
         env:
           MESA_REF: ${{ github.event.inputs.mesa_ref }}
         run: |
           chmod +x build_turnip_8gen3.sh
           VARIANT=standard ./build_turnip_8gen3.sh
-          VARIANT=a810_825 ./build_turnip_8gen3.sh
+          VARIANT=gen8 ./build_turnip_8gen3.sh
           ccache -s || true
 
       - name: Upload Adrenotools ZIP artifacts
@@ -63,11 +63,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           STD_ZIP="$(ls -t turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
-          A8XX_ZIP="$(ls -t turnip_workdir/Turnip-A810-825-Peanuts-*.zip | head -1)"
+          GEN8_ZIP="$(ls -t turnip_workdir/Turnip-Gen8-Peanuts-*.zip | head -1)"
           GITHASH="$(git -C turnip_workdir/mesa rev-parse --short=10 HEAD)"
-          TAG="turnip-8gen3-${GITHASH}-r${{ github.run_number }}"
+          GEN8_HASH="$(git -C turnip_workdir/mesa-gen8 rev-parse --short=10 HEAD)"
+          TAG="turnip-peanuts-${GITHASH}-r${{ github.run_number }}"
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "Turnip Peanuts (${GITHASH})" \
-            --notes "Built from Mesa \`${GITHASH}\` (+25 audited Turnip/ir3 stability, perf & occlusion cherry-picks + KGSL_CONTEXT_PWR_CONSTRAINT GPU clock floor fix), \`-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29.\n\n- **Turnip-8Gen3-Peanuts**: Adreno 6xx / 7xx & 830 (\`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4\`, API 33).\n- **Turnip-A810-825-Peanuts**: Exclusively tuned for Adreno 810/812/825 — SD 7s Gen 3, 7s Gen 4, 6 Gen 4, 8s Gen 4 (\`-march=armv8.6-a+fp16+dotprod -mtune=cortex-a720\`, API 34, KGSL chip IDs + exact VPC buffer sizes)." \
-            "${STD_ZIP}" "${A8XX_ZIP}"
+            --title "Turnip Peanuts (${GITHASH} / Gen8 ${GEN8_HASH})" \
+            --notes "Peanuts Native tuned Turnip builds (\`-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed\`, \`-Db_ndebug=true\`, KGSL-only, \`KGSL_CONTEXT_PWR_CONSTRAINT\` GPU clock floor fix, NDK r29).\n\n- **Turnip-8Gen3-Peanuts** (Mesa \`${GITHASH}\` + 25 audited \`tu\`/\`ir3\` cherry-picks): **Adreno 6xx / 7xx ONLY** — SD 865/888, 7 Gen 3, 7+ Gen 2/3, 8s Gen 3, 8 Gen 1/2/3 (\`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4\`, API 33).\n- **Turnip-Gen8-Peanuts** (\`whitebelyash/mesa-unified\` \`turnip/gen8\` \`${GEN8_HASH}\`): **Adreno 8xx (Gen 8)** — SD 8 Elite (Adreno 830), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 & 7s Gen 4 (810), 6 Gen 4 (810) (\`-march=armv8.6-a+fp16+dotprod -mtune=cortex-x4\`, API 34)." \
+            "${STD_ZIP}" "${GEN8_ZIP}"
