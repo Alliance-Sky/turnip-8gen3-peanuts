@@ -43,6 +43,7 @@ if [ "${VARIANT}" = "gen8" ]; then
     echo "Cloning Gen8 Mesa (${GEN8_REPO} @ ${GEN8_BRANCH})..."
     git clone --depth=1 --single-branch --branch "${GEN8_BRANCH}" "${GEN8_REPO}" "${SRC_DIR}"
   else
+    git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
     git -C "${SRC_DIR}" fetch --depth=1 origin "${GEN8_BRANCH}"
     git -C "${SRC_DIR}" reset --hard FETCH_HEAD
   fi
@@ -67,7 +68,69 @@ cd "${SRC_DIR}"
 # 3. Variant-specific safety checks & cherry-picks
 CHERRY_NOTE=""
 if [ "${VARIANT}" = "gen8" ]; then
-  CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
+  # Cherry-pick 42 audited upstream Mesa tu/kgsl/a8xx/ir3 stability & perf commits onto turnip/gen8 (9c7e022677)
+  if [ "$(git rev-parse --short=10 HEAD)" = "9c7e022677" ]; then
+    if ! git remote get-url upstream >/dev/null 2>&1; then
+      git remote add upstream "${MESA_REPO}"
+    fi
+    echo "Fetching upstream Mesa commits for Gen8 cherry-picks..."
+    git fetch --shallow-since="2026-08-25" upstream main
+    GEN8_CHERRY_PICKS=(
+      # KGSL sync, zero-timeout fence & leak fixes (MR 44838 + follow-ups)
+      b889ab52c  # tu/kgsl: Prevent overflow in kgsl_queue_wait_fence
+      b7ad24ada  # tu/kgsl: Distinguish timestamp and sync wait errors
+      e984ef294  # tu/kgsl: Prevent indefinite wait times for 0 timeout waits
+      6cb65e613  # tu/kgsl: Always round up the wait timeout
+      9a6269f65  # tu/kgsl: Prevent OOB array access in kgsl_syncobj_foreach_state
+      59c291f64  # tu/kgsl: Select the earliest timestamp for wait-any
+      9dea49d13  # tu/kgsl: Correctly interpret poll result in wait_any
+      11b1a235a  # tu/kgsl: Propagate syncobj export failures
+      7e0a2b88e  # tu/kgsl: Handle syncobj errors in queue_submit
+      1da50a1b9  # tu/kgsl: Correctly merge timestamps and sync files
+      2e30bbd3b  # tu/kgsl: Handle FD-only waits in wait_any
+      baa85bd07  # tu/kgsl: Fix single-queue timestamp waits in wait_any
+      d498e0830  # tu: Add missing munmap() in kgsl_bo_user_map()
+      dc671cbf0  # tu/kgsl: Fix profile obj leak and check suballoc result
+      # A8xx hardware & render-pass stability
+      2ce86eedc  # tu/lrz: Fix partial LRZ fast-clear on A8XX
+      14656cee8  # tu: Split large indirect draws on A8xx
+      7638039f1  # tu: Split large indirect count draws on A8xx
+      c88b6ebd3  # tu: Fix bindless descriptor invalidate sequence
+      a995eaeda  # tu: Make CmdClearAttachments record TU_ACCESS_BLIT_WRITE_GMEM access
+      # Draw-call CPU, GPL, occlusion query & autotune
+      88b01a7c2  # tu: Dirty shader consts on set bind only if shaders use set base addrs
+      5de9701e0  # tu: Don't load dynamic descriptor offsets for the empty FS
+      91a36b060  # tu: Don't emit scissors when scissor_count = 0
+      497c9e9ef  # tu: Use the empty FS when linking without a fragment shader library
+      09a0d2051  # tu: Fix tu_descriptor_set UAF in tu_descriptor_set_create
+      1c87c6018  # tu: WFI before reading registers that were just written
+      98d113624  # tu: Wait for pending occlusion query writes before resetting the query
+      a21787b3a  # tu: Properly wait for mem writes to finish in emit_copy_query_pool_results
+      82faea4f5  # tu/autotune: Order dropping an RP history reference before its reaping
+      bda4a6770  # tu/autotune: Remove latency tracking entries once their spikes are old
+      7c9b2268a  # tu/autotune: Take one RP history reference per RP decided
+      # ir3 shader throughput & hazard fixes
+      008ca930c  # ir3: count half registers when deciding to double the thread size
+      29db4909d  # ir3/ra: fix DOUBLE_ONLY register limit unit
+      2860cb498  # ir3: don't align preamble allocs to const_upload_unit
+      905c83903  # ir3: only fuse imad24 if the imul24 is only used by iadd
+      35043582a  # ir3: fuse umad24
+      9b0a38cab  # ir3: Renormalize 1-bit results of shfl, movs and read_cond.macro
+      df84ca3e6  # ir3/array_to_ssa: don't resolve readers to deleted phis
+      7e40a3505  # ir3/ra: compare reloaded defs when merging live-in predicates
+      a4a7807c0  # ir3/legalize: keep (ss)/(sy) of jumps removed by opt_jump
+      046f0aea5  # ir3: fix is_{ss,sy}_producer for local atomics
+      923686d15  # ir3: fix is_ss_producer for resinfo/resbase
+      5d9860985  # ir3: fix is_ss_producer for non-ALU instruction writing uGPR
+    )
+    for sha in "${GEN8_CHERRY_PICKS[@]}"; do
+      echo "Cherry-picking (Gen8) ${sha}..."
+      git cherry-pick --no-commit "${sha}"
+    done
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +42 audited tu/kgsl/a8xx/ir3 cherry-picks +KGSL pwr-constraint."
+  else
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
+  fi
 else
   # Verify upstream KGSL syncobj merge fix (MR 44838) is present
   grep -q "kgsl_syncobj_merge(struct tu_device \*device" src/freedreno/vulkan/tu_knl_kgsl.cc \
