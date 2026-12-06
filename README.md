@@ -10,7 +10,7 @@ Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanu
 - **Verification & Packaging:** Checks `HMI` (Android Vulkan HAL) export, `DT_NEEDED` deps, and `meta.json` before creating flat Adrenotools ZIPs
 - **Release Variants:**
   - `Turnip-8Gen3-Peanuts-*.zip`: Standard build for Adreno 6xx / 7xx & 830 (`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4`, API 33)
-  - `Turnip-A810-825-Peanuts-*.zip`: Exclusively tuned for Adreno 810/812/825 — SD 7s Gen 3, 7s Gen 4, 6 Gen 4, 8s Gen 4 (`-march=armv9.2-a -mtune=cortex-a720`, API 34, KGSL chip IDs + Mesa `main` VPC buffer sizes)
+  - `Turnip-A810-825-Peanuts-*.zip`: Exclusively tuned for Adreno 810/812/825 — SD 7s Gen 3, 7s Gen 4, 6 Gen 4, 8s Gen 4 (`-march=armv8.6-a+fp16+dotprod -mtune=cortex-a720`, API 34, KGSL chip IDs + Mesa `main` VPC buffer sizes)
 
 ## Usage
 1. Go to **Actions → Build Turnip 8 Gen 3 (Peanuts Native) → Run workflow**.

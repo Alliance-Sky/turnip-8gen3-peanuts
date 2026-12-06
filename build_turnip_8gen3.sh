@@ -6,9 +6,9 @@ NDK_VER="${NDK_VER:-android-ndk-r29}"
 VARIANT="${VARIANT:-standard}" # standard (Adreno 6xx/7xx/830) | a810_825 (exclusively tuned for Adreno 810/812/825)
 if [ "${VARIANT}" = "a810_825" ]; then
   SDK_VER="${SDK_VER:-34}"
-  TARGET_MARCH="armv9.2-a"
+  TARGET_MARCH="armv8.6-a+fp16+dotprod"
   TARGET_MTUNE="cortex-a720"
-  ARCH_DESC="ARMv9.2-A, tune=cortex-a720"
+  ARCH_DESC="ARMv8.6-A+fp16+dotprod (no-SVE), tune=cortex-a720"
   PKG_PREFIX="Turnip-A810-825-Peanuts"
 else
   SDK_VER="${SDK_VER:-33}"
@@ -149,6 +149,8 @@ old_810 = """add_gpus([
 new_810 = """add_gpus([
        GPUId(chip_id=0xffff44010000, name="Adreno (TM) 810"),
        GPUId(chip_id=0x44010000, name="Adreno (TM) 810"), # KGSL (SD 7s Gen 3 / 7s Gen 4 / 6 Gen 4)
+       GPUId(chip_id=0x44010001, name="Adreno (TM) 810"), # KGSL rev1
+       GPUId(chip_id=0x44010100, name="Adreno (TM) 810"), # KGSL rev100
        GPUId(chip_id=0xffff44010200, name="Adreno (TM) 812"),
        GPUId(chip_id=0x44010200, name="Adreno (TM) 812"), # KGSL
     ], A6xxGPUInfo(
@@ -170,6 +172,7 @@ old_830 = """add_gpus([
 new_825_830 = """add_gpus([
         GPUId(chip_id=0xffff44030000, name="Adreno (TM) 825"),
         GPUId(chip_id=0x44030000, name="Adreno (TM) 825"), # KGSL (SD 8s Gen 4)
+        GPUId(chip_id=0x44030001, name="Adreno (TM) 825"), # KGSL rev1
     ], A6xxGPUInfo(
         CHIP.A8XX,
         [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen1, GPUProps(
