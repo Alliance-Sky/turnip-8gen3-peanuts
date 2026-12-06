@@ -74,7 +74,7 @@ if [ "${VARIANT}" = "gen8" ]; then
       git remote add upstream "${MESA_REPO}"
     fi
     echo "Fetching upstream Mesa commits for Gen8 cherry-picks..."
-    git fetch --shallow-since="2026-08-25" upstream main
+    git fetch --shallow-since="2026-08-05" upstream main
     GEN8_CHERRY_PICKS=(
       # KGSL sync, zero-timeout fence & leak fixes (MR 44838 + follow-ups)
       b889ab52c  # tu/kgsl: Prevent overflow in kgsl_queue_wait_fence
@@ -122,12 +122,27 @@ if [ "${VARIANT}" = "gen8" ]; then
       046f0aea5  # ir3: fix is_{ss,sy}_producer for local atomics
       923686d15  # ir3: fix is_ss_producer for resinfo/resbase
       5d9860985  # ir3: fix is_ss_producer for non-ALU instruction writing uGPR
+      # Additional 12 audited perf cherry-picks (LRZ, GMEM, FDM, NIR, ir3/sched)
+      74865282c  # tu: Don't write LRZ direction when not writing LRZ
+      f6239b4be  # tu: Don't store attachments before dynamic custom resolve subpass
+      99b98992c  # tu: Stop writing two copies of the FDM viewport/scissor state
+      5c57ee483  # ir3: Start using nir_opt_phi_to_bool
+      f71d93287  # ir3: Start using nir_opt_algebraic_distribute_src_mods
+      8f491f606  # ir3: Only call nir_opt_shrink_vectors once
+      d0a176967  # ir3/sched: remove references to predicate registers
+      944d5eccf  # ir3/sched: move split_addr up in its file
+      fb3835436  # ir3/sched: move some common code into split_addr
+      9fe3d908e  # ir3/sched: fix check for ready addr users
+      f8f832edd  # ir3/sched: add ir to ctx
+      9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
       git cherry-pick --no-commit "${sha}"
     done
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +42 audited tu/kgsl/a8xx/ir3 cherry-picks +KGSL pwr-constraint."
+    echo "Applying scoped (Gen8) ce116a018 (tu: Drop CCU depth invalidation on occlusion query end)..."
+    git diff ce116a018^ ce116a018 -- src/freedreno/vulkan/tu_query_pool.cc | git apply
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +55 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -184,12 +199,19 @@ else
       2bbd85f5  # ir3: check src flags of aliased collects
       1446d7f9  # ir3: don't create aliases for array srcs
       175382d0  # ir3/cf: check each use against the original opcode
+      # Additional 6 audited ir3/sched register-pressure perf cherry-picks
+      d0a176967  # ir3/sched: remove references to predicate registers
+      944d5eccf  # ir3/sched: move split_addr up in its file
+      fb3835436  # ir3/sched: move some common code into split_addr
+      9fe3d908e  # ir3/sched: fix check for ready addr users
+      f8f832edd  # ir3/sched: add ir to ctx
+      9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
       git cherry-pick --no-commit "${sha}"
     done
-    CHERRY_NOTE=" +44 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
+    CHERRY_NOTE=" +50 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
