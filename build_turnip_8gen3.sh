@@ -546,9 +546,6 @@ sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer
 sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
 sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/vulkan/runtime/vk_android.c || true
 
-# 4b. Keep exported guest memory alias active (avoid KGSL placed-map instability) when android-strict=false
-sed -i 's/\.EXT_map_memory_placed = true,/.EXT_map_memory_placed = false,/g' src/freedreno/vulkan/tu_device.cc
-
 # 5. Toolchain & Peanuts Native tuned flags
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
 cat <<CROSS > android-aarch64.txt
