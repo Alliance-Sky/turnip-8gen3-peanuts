@@ -55,15 +55,53 @@ if [ "$(git rev-parse --short=10 HEAD)" = "2648b2059f" ]; then
     echo "Cherry-picking ${sha}..."
     git cherry-pick --no-commit "${sha}"
   done
-  CHERRY_NOTE=" +9 perf/occlusion cherry-picks."
+  CHERRY_NOTE=" +9 perf/occlusion cherry-picks +KGSL pwr-constraint."
+else
+  CHERRY_NOTE=" +KGSL pwr-constraint."
 fi
+
+# 3c. Peanuts Native Adreno 7xx GPU clock floor fix (docs/reference/frame-rate.md):
+#     Gen7 hwsched kernels only apply Peanuts Native's KGSL_PROP_PWR_CONSTRAINT
+#     (DM_VK_GPU_FLOOR) when the KGSL context is created with KGSL_CONTEXT_PWR_CONSTRAINT.
+#     Falls back cleanly without the flag if any kernel rejects it.
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path("src/freedreno/vulkan/tu_knl_kgsl.cc")
+src = p.read_text(encoding="utf-8")
+
+old = """   struct kgsl_drawctxt_create req = {
+      .flags = KGSL_CONTEXT_SAVE_GMEM |
+              KGSL_CONTEXT_NO_GMEM_ALLOC |
+              KGSL_CONTEXT_PREAMBLE,
+   };
+
+   int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);"""
+
+new = """   struct kgsl_drawctxt_create req = {
+      .flags = KGSL_CONTEXT_SAVE_GMEM |
+              KGSL_CONTEXT_NO_GMEM_ALLOC |
+              KGSL_CONTEXT_PREAMBLE |
+              KGSL_CONTEXT_PWR_CONSTRAINT,
+   };
+
+   int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   if (ret) {
+      req.flags &= ~KGSL_CONTEXT_PWR_CONSTRAINT;
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   }"""
+
+assert old in src, "Failed to locate kgsl_submitqueue_new flags in tu_knl_kgsl.cc"
+p.write_text(src.replace(old, new, 1), encoding="utf-8")
+print("Patched kgsl_submitqueue_new with KGSL_CONTEXT_PWR_CONSTRAINT (+ fallback)")
+PY
 
 # 4. NDK r29 compatibility fixes
 sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true
 sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
 sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/vulkan/runtime/vk_android.c || true
 
-# 5. Toolchain & Snapdragon 8 Gen 3 flags
+# 5. Toolchain & Peanuts Native tuned flags
 #    -march=armv8.2-a+fp16+dotprod is safe across all Snapdragon 865/888/7/7s/8s/8 Gen 1-3/8 Elite CPUs (no SVE/v9.2 SIGILL).
 #    -mtune=cortex-x4 tunes scheduling for modern Qualcomm prime cores without breaking older CPUs.
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
@@ -80,8 +118,8 @@ pkg-config = ['env', 'PKG_CONFIG_LIBDIR=${NDK_BIN}/pkg-config', '/usr/bin/pkg-co
 [built-in options]
 c_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
 cpp_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
-c_link_args = ['-flto=full', '-Wl,-O3,--icf=safe,--gc-sections']
-cpp_link_args = ['-flto=full', '-Wl,-O3,--icf=safe,--gc-sections']
+c_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed']
+cpp_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed']
 
 [host_machine]
 system = 'android'
@@ -125,12 +163,29 @@ meson setup build-android-aarch64 \
   -Dvulkan-beta=true \
   -Dfreedreno-kmds=kgsl \
   -Dvideo-codecs= \
-  -Degl=disabled
+  -Dopengl=false \
+  -Dgles1=disabled \
+  -Dgles2=disabled \
+  -Degl=disabled \
+  -Dglx=disabled \
+  -Dgbm=disabled \
+  -Dllvm=disabled \
+  -Dperfetto=false \
+  -Dgpuvis=false \
+  -Dvalgrind=disabled \
+  -Dlibunwind=disabled \
+  -Dbuild-tests=false
 
 ninja -C build-android-aarch64 install
 
 SO_PATH="${STAGE_DIR}/lib/libvulkan_freedreno.so"
 [ -f "${SO_PATH}" ] || { echo "ERROR: libvulkan_freedreno.so not built"; exit 1; }
+
+# 5b. Verify ICD export and clean NDK-only dynamic dependencies for libadrenotools
+"${NDK_BIN}/llvm-readelf" --dyn-syms "${SO_PATH}" | grep -q "vk_icdGetInstanceProcAddr" \
+  || { echo "ERROR: vk_icdGetInstanceProcAddr missing from ${SO_PATH}"; exit 1; }
+echo "Dynamic dependencies (DT_NEEDED):"
+"${NDK_BIN}/llvm-readelf" -d "${SO_PATH}" | grep NEEDED || true
 
 # 6. Package flat Adrenotools ZIP verified against Peanuts DriverZip.java + GpuDriver.java
 MESA_VER="$(tr -d '[:space:]' < VERSION)"
@@ -149,7 +204,7 @@ cat <<META > "${OUT_STAGE}/meta.json"
 {
   "schemaVersion": 1,
   "name": "Turnip-8Gen3-Peanuts-${GITHASH}",
-  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Snapdragon 8 Gen 3 (ARMv8.2-A+fp16+dotprod, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
+  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Peanuts Native tuned (ARMv8.2-A+fp16+dotprod, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
   "author": "Alliance-Sky",
   "packageVersion": "1",
   "vendor": "Mesa",
