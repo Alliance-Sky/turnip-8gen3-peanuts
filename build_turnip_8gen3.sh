@@ -164,12 +164,34 @@ else
       497c9e9e  # tu: Use the empty FS when linking without a fragment shader library
       7e40a350  # ir3/ra: compare reloaded defs when merging live-in predicates
       a4a7807c  # ir3/legalize: keep (ss)/(sy) of jumps removed by opt_jump
+      # Additional 21 audited A6xx/A7xx shader perf, quirk & hazard fixes
+      d30ddc5d  # ir3: implement umul_32x16
+      dbb6d6d9  # ir3: fuse 8/16bit imad
+      3fb7bed4  # ir3: run late algebraic to a fixed point in ir3_context_init
+      15d4459e  # tu/a6xx: Add and handle QCTDD05884411_stencil_toggle quirk
+      07f3b0b4  # tu/a6xx: Limit combined image sampler preload to 16 per stage
+      34d4699a  # tu: Disable UBWC for d24s8+msaa on A640
+      8a494f24  # tu: Emit pending flushes when ending a command buffer in a s/r chain
+      cd38201d  # tu: Fix descriptor set alignment after descriptor pool reset
+      6d98187b  # tu: Skip zero sized inline uniform blocks
+      1fbff266  # tu: Skip reserved bindings when updating inline uniform blocks
+      78fd465c  # tu: Clear unused SP_xS_BASEs
+      73334330  # ir3: do not force the doubled threadsize for a variable workgroup size
+      046f0aea  # ir3: fix is_{ss,sy}_producer for local atomics
+      923686d1  # ir3: fix is_ss_producer for resinfo/resbase
+      5d986098  # ir3: fix is_ss_producer for non-ALU instruction writing uGPR
+      dad0b94d  # ir3/legalize: use is_{ss,sy}_producer instead of custom logic
+      8511f446  # ir3: don't emit alias.rt for relative const movs
+      79cb5065  # ir3: add has_valid_alias_flags helper
+      2bbd85f5  # ir3: check src flags of aliased collects
+      1446d7f9  # ir3: don't create aliases for array srcs
+      175382d0  # ir3/cf: check each use against the original opcode
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
       git cherry-pick --no-commit "${sha}"
     done
-    CHERRY_NOTE=" +25 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
+    CHERRY_NOTE=" +46 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
