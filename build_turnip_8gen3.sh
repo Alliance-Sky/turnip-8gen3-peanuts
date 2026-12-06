@@ -50,12 +50,28 @@ if [ "$(git rev-parse --short=10 HEAD)" = "2648b2059f" ]; then
     35043582  # ir3: fuse umad24
     62c89fff  # tu: Write occlusion query availability after the accumulated result
     98d11362  # tu: Wait for pending occlusion query writes before resetting the query
+    008ca930  # ir3: count half registers when deciding to double the thread size
+    1c87c601  # tu: WFI before reading registers that were just written
+    82faea4f  # tu/autotune: Order dropping an RP history reference before its reaping
+    bda4a677  # tu/autotune: Remove latency tracking entries once their spikes are old
+    7c9b2268  # tu/autotune: Take one RP history reference per RP decided
+    9b0a38ca  # ir3: Renormalize 1-bit results of shfl, movs and read_cond.macro
+    91a36b06  # tu: Don't emit scissors when scissor_count = 0.
+    cc656a6c  # tu: Avoid 32B rollover only for BOs which may be submitted as IB1
+    09a0d205  # tu: Fix tu_descriptor_set UAF in tu_descriptor_set_create
+    2860cb49  # ir3: don't align preamble allocs to const_upload_unit
+    baa85bd0  # tu/kgsl: Fix single-queue timestamp waits in wait_any
+    a21787b3  # tu: Properly wait for mem writes to finish in emit_copy_query_pool_results
+    df84ca3e  # ir3/array_to_ssa: don't resolve readers to deleted phis
+    497c9e9e  # tu: Use the empty FS when linking without a fragment shader library
+    7e40a350  # ir3/ra: compare reloaded defs when merging live-in predicates
+    a4a7807c  # ir3/legalize: keep (ss)/(sy) of jumps removed by opt_jump
   )
   for sha in "${CHERRY_PICKS[@]}"; do
     echo "Cherry-picking ${sha}..."
     git cherry-pick --no-commit "${sha}"
   done
-  CHERRY_NOTE=" +9 perf/occlusion cherry-picks +KGSL pwr-constraint."
+  CHERRY_NOTE=" +25 audited tu/ir3 cherry-picks +KGSL pwr-constraint."
 else
   CHERRY_NOTE=" +KGSL pwr-constraint."
 fi
