@@ -3,7 +3,7 @@ set -euo pipefail
 
 MESA_REF="${MESA_REF:-2648b2059f}" # Turnip 27.0.0-R2 (known clean on Adreno 7xx in Peanuts KnownDrivers.java)
 NDK_VER="${NDK_VER:-android-ndk-r29}"
-SDK_VER="${SDK_VER:-34}"
+SDK_VER="${SDK_VER:-33}"
 WORKDIR="${WORKDIR:-$(pwd)/turnip_workdir}"
 MESA_REPO="https://gitlab.freedesktop.org/mesa/mesa.git"
 SRC_DIR="${WORKDIR}/mesa"
@@ -25,7 +25,9 @@ if [ ! -d "${SRC_DIR}/.git" ]; then
   echo "Cloning Mesa (blobless)..."
   git clone --filter=blob:none --no-checkout "${MESA_REPO}" "${SRC_DIR}"
 fi
+git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
 git -C "${SRC_DIR}" fetch origin
+git -C "${SRC_DIR}" reset --hard
 git -C "${SRC_DIR}" checkout -f "${MESA_REF}"
 git -C "${SRC_DIR}" clean -fdx
 
@@ -36,6 +38,7 @@ grep -q "kgsl_syncobj_merge(struct tu_device \*device" src/freedreno/vulkan/tu_k
   || { echo "ERROR: Mesa ref ${MESA_REF} lacks upstream kgsl_syncobj_merge fix (MR 44838)"; exit 1; }
 
 # 3b. Cherry-pick verified upstream perf & occlusion-query commits onto 2648b2059f
+CHERRY_NOTE=""
 if [ "$(git rev-parse --short=10 HEAD)" = "2648b2059f" ]; then
   CHERRY_PICKS=(
     88b01a7c  # tu: Dirty shader consts on set bind only if shaders use set base addrs
@@ -52,6 +55,7 @@ if [ "$(git rev-parse --short=10 HEAD)" = "2648b2059f" ]; then
     echo "Cherry-picking ${sha}..."
     git cherry-pick --no-commit "${sha}"
   done
+  CHERRY_NOTE=" +9 perf/occlusion cherry-picks."
 fi
 
 # 4. NDK r29 compatibility fixes
@@ -60,19 +64,9 @@ sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_f
 sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/vulkan/runtime/vk_android.c || true
 
 # 5. Toolchain & Snapdragon 8 Gen 3 flags
-#    8 Gen 3 cluster = 1x Cortex-X4 + 5x Cortex-A720 + 2x Cortex-A520 (all ARMv9.2-A).
-#    -march=armv8.6-a+fp16 is valid on all 8 cores; -mtune=cortex-x4 tunes scheduling for the prime core.
+#    -march=armv8.2-a+fp16+dotprod is safe across all Snapdragon 865/888/7/7s/8s/8 Gen 1-3/8 Elite CPUs (no SVE/v9.2 SIGILL).
+#    -mtune=cortex-x4 tunes scheduling for modern Qualcomm prime cores without breaking older CPUs.
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
-mkdir -p "${WORKDIR}/bin"
-ln -sf "${NDK_BIN}/clang" "${WORKDIR}/bin/cc"
-ln -sf "${NDK_BIN}/clang++" "${WORKDIR}/bin/c++"
-export PATH="${WORKDIR}/bin:${NDK_BIN}:${PATH}"
-
-COMMON_FLAGS="-D__ANDROID__ -O3 -march=armv8.6-a+fp16 -mtune=cortex-x4 -fno-plt -fno-semantic-interposition -fomit-frame-pointer -ffunction-sections -fdata-sections -flto=full -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
-export CFLAGS="${COMMON_FLAGS}"
-export CXXFLAGS="${COMMON_FLAGS}"
-export LDFLAGS="-fuse-ld=lld -flto=full -Wl,-O3,--icf=safe,--gc-sections"
-
 cat <<CROSS > android-aarch64.txt
 [binaries]
 ar = '${NDK_BIN}/llvm-ar'
@@ -83,6 +77,12 @@ cpp_ld = '${NDK_BIN}/ld.lld'
 strip = '${NDK_BIN}/llvm-strip'
 pkg-config = ['env', 'PKG_CONFIG_LIBDIR=${NDK_BIN}/pkg-config', '/usr/bin/pkg-config']
 
+[built-in options]
+c_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+cpp_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+c_link_args = ['-flto=full', '-Wl,-O3,--icf=safe,--gc-sections']
+cpp_link_args = ['-flto=full', '-Wl,-O3,--icf=safe,--gc-sections']
+
 [host_machine]
 system = 'android'
 cpu_family = 'aarch64'
@@ -91,13 +91,15 @@ endian = 'little'
 CROSS
 
 cat <<NATIVE > native.txt
+[binaries]
+c = ['ccache', '/usr/bin/clang']
+cpp = ['ccache', '/usr/bin/clang++']
+ar = '/usr/bin/llvm-ar'
+strip = '/usr/bin/llvm-strip'
+c_ld = '/usr/bin/ld.lld'
+cpp_ld = '/usr/bin/ld.lld'
+
 [build_machine]
-c = ['ccache', 'clang']
-cpp = ['ccache', 'clang++']
-ar = 'llvm-ar'
-strip = 'llvm-strip'
-c_ld = 'ld.lld'
-cpp_ld = 'ld.lld'
 system = 'linux'
 cpu_family = 'x86_64'
 cpu = 'x86_64'
@@ -147,19 +149,19 @@ cat <<META > "${OUT_STAGE}/meta.json"
 {
   "schemaVersion": 1,
   "name": "Turnip-8Gen3-Peanuts-${GITHASH}",
-  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Snapdragon 8 Gen 3 (ARMv9.2-A, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).",
+  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Snapdragon 8 Gen 3 (ARMv8.2-A+fp16+dotprod, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
   "author": "Alliance-Sky",
   "packageVersion": "1",
   "vendor": "Mesa",
   "driverVersion": "${DRIVER_VER}",
-  "minApi": 33,
+  "minApi": ${SDK_VER},
   "libraryName": "libvulkan_freedreno.so"
 }
 META
 
 # Validate meta.json is well-formed UTF-8 JSON and matches Peanuts DriverZip checks
 python3 - <<PY
-import json, os, re
+import json, os
 p = "${OUT_STAGE}/meta.json"
 m = json.load(open(p, encoding="utf-8"))
 assert isinstance(m, dict)
@@ -171,5 +173,6 @@ assert os.path.isfile(os.path.join("${OUT_STAGE}", lib))
 print("Verified meta.json for Peanuts Native:", name, "->", lib)
 PY
 
+rm -f "${WORKDIR}/${ZIP_NAME}"
 (cd "${OUT_STAGE}" && zip -q -j "${WORKDIR}/${ZIP_NAME}" libvulkan_freedreno.so meta.json)
 echo "Built: ${WORKDIR}/${ZIP_NAME}"

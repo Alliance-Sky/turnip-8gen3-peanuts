@@ -28,12 +28,28 @@ jobs:
             perl python3-pip glslang-tools curl zip patch pkg-config
           pip3 install --break-system-packages meson mako pyyaml
 
+      - name: Cache Android NDK
+        uses: actions/cache@v4
+        with:
+          path: turnip_workdir/android-ndk-r29
+          key: ndk-linux-android-ndk-r29
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-turnip-8gen3-${{ github.event.inputs.mesa_ref }}-${{ hashFiles('build_turnip_8gen3.sh') }}
+          restore-keys: |
+            ccache-turnip-8gen3-${{ github.event.inputs.mesa_ref }}-
+            ccache-turnip-8gen3-
+
       - name: Build Turnip (8 Gen 3)
         env:
           MESA_REF: ${{ github.event.inputs.mesa_ref }}
         run: |
           chmod +x build_turnip_8gen3.sh
           ./build_turnip_8gen3.sh
+          ccache -s || true
 
       - name: Upload Adrenotools ZIP artifact
         uses: actions/upload-artifact@v4
@@ -45,12 +61,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ZIP_FILE="$(ls turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
+          ZIP_FILE="$(ls -t turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
           GITHASH="$(git -C turnip_workdir/mesa rev-parse --short=10 HEAD)"
           TAG="turnip-8gen3-${GITHASH}-r${{ github.run_number }}"
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Turnip 8 Gen 3 Peanuts (${GITHASH})" \
-            --notes "Built from Mesa \`${GITHASH}\` with \`-O3 -march=armv9.2-a -mtune=cortex-x4 -fno-plt -flto=full -Wl,-O3,--icf=safe,--gc-sections\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29. Verified flat Adrenotools layout for Peanuts Native." \
+            --notes "Built from Mesa \`${GITHASH}\` (+9 Turnip/ir3 perf & occlusion cherry-picks on default ref) with \`-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -flto=full -Wl,-O3,--icf=safe,--gc-sections\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29 (API 33). Verified flat Adrenotools layout for Peanuts Native." \
             "${ZIP_FILE}"
-            
