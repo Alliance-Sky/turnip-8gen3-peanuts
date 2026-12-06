@@ -43,29 +43,31 @@ jobs:
             ccache-turnip-8gen3-${{ github.event.inputs.mesa_ref }}-
             ccache-turnip-8gen3-
 
-      - name: Build Turnip (8 Gen 3)
+      - name: Build Turnip (Standard + A810/812/825)
         env:
           MESA_REF: ${{ github.event.inputs.mesa_ref }}
         run: |
           chmod +x build_turnip_8gen3.sh
-          ./build_turnip_8gen3.sh
+          VARIANT=standard ./build_turnip_8gen3.sh
+          VARIANT=a810_825 ./build_turnip_8gen3.sh
           ccache -s || true
 
-      - name: Upload Adrenotools ZIP artifact
+      - name: Upload Adrenotools ZIP artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: turnip-8gen3-peanuts
-          path: turnip_workdir/Turnip-8Gen3-Peanuts-*.zip
+          name: turnip-peanuts
+          path: turnip_workdir/Turnip-*-Peanuts-*.zip
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ZIP_FILE="$(ls -t turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
+          STD_ZIP="$(ls -t turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
+          A8XX_ZIP="$(ls -t turnip_workdir/Turnip-A810-825-Peanuts-*.zip | head -1)"
           GITHASH="$(git -C turnip_workdir/mesa rev-parse --short=10 HEAD)"
           TAG="turnip-8gen3-${GITHASH}-r${{ github.run_number }}"
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "Turnip 8 Gen 3 Peanuts (${GITHASH})" \
-            --notes "Built from Mesa \`${GITHASH}\` (+25 audited Turnip/ir3 stability, perf & occlusion cherry-picks + KGSL_CONTEXT_PWR_CONSTRAINT GPU clock floor fix) with \`-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29 (API 33). Verified flat Adrenotools layout for Peanuts Native." \
-            "${ZIP_FILE}"
+            --title "Turnip Peanuts (${GITHASH})" \
+            --notes "Built from Mesa \`${GITHASH}\` (+25 audited Turnip/ir3 stability, perf & occlusion cherry-picks + KGSL_CONTEXT_PWR_CONSTRAINT GPU clock floor fix), \`-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed\`, \`-Db_ndebug=true\`, KGSL-only, NDK r29.\n\n- **Turnip-8Gen3-Peanuts**: Adreno 6xx / 7xx & 830 (\`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4\`, API 33).\n- **Turnip-A810-825-Peanuts**: Exclusively tuned for Adreno 810/812/825 — SD 7s Gen 3, 7s Gen 4, 6 Gen 4, 8s Gen 4 (\`-march=armv9.2-a -mtune=cortex-a720\`, API 34, KGSL chip IDs + exact VPC buffer sizes)." \
+            "${STD_ZIP}" "${A8XX_ZIP}"

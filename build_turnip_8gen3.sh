@@ -3,7 +3,20 @@ set -euo pipefail
 
 MESA_REF="${MESA_REF:-2648b2059f}" # Turnip 27.0.0-R2 (known clean on Adreno 7xx in Peanuts KnownDrivers.java)
 NDK_VER="${NDK_VER:-android-ndk-r29}"
-SDK_VER="${SDK_VER:-33}"
+VARIANT="${VARIANT:-standard}" # standard (Adreno 6xx/7xx/830) | a810_825 (exclusively tuned for Adreno 810/812/825)
+if [ "${VARIANT}" = "a810_825" ]; then
+  SDK_VER="${SDK_VER:-34}"
+  TARGET_MARCH="armv9.2-a"
+  TARGET_MTUNE="cortex-a720"
+  ARCH_DESC="ARMv9.2-A, tune=cortex-a720"
+  PKG_PREFIX="Turnip-A810-825-Peanuts"
+else
+  SDK_VER="${SDK_VER:-33}"
+  TARGET_MARCH="armv8.2-a+fp16+dotprod"
+  TARGET_MTUNE="cortex-x4"
+  ARCH_DESC="${ARCH_DESC}"
+  PKG_PREFIX="Turnip-8Gen3-Peanuts"
+fi
 WORKDIR="${WORKDIR:-$(pwd)/turnip_workdir}"
 MESA_REPO="https://gitlab.freedesktop.org/mesa/mesa.git"
 SRC_DIR="${WORKDIR}/mesa"
@@ -114,6 +127,84 @@ p.write_text(src.replace(old, new, 1), encoding="utf-8")
 print("Patched kgsl_submitqueue_new with KGSL_CONTEXT_PWR_CONSTRAINT (+ fallback)")
 PY
 
+# 3d. Exclusive Adreno 810/812/825 KGSL support (VARIANT=a810_825):
+#     Adds Android KGSL chip_ids and Mesa main VPC buffer sizes for Adreno 810/812
+#     (SD 7s Gen 3/4, 6 Gen 4) and Adreno 825 (SD 8s Gen 4). Leaves standard untouched.
+if [ "${VARIANT}" = "a810_825" ]; then
+  python3 - <<'PY_A8XX'
+from pathlib import Path
+
+p = Path("src/freedreno/common/freedreno_devices.py")
+s = p.read_text(encoding="utf-8")
+
+old_810 = """add_gpus([
+       GPUId(chip_id=0xffff44010000, name="Adreno (TM) 810"),
+    ], A6xxGPUInfo(
+        CHIP.A8XX,
+        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen1, GPUProps(
+            gmem_vpc_attr_buf_size = 16384,
+            gmem_vpc_pos_buf_size = 12288,
+            gmem_vpc_bv_pos_buf_size = 20480,"""
+
+new_810 = """add_gpus([
+       GPUId(chip_id=0xffff44010000, name="Adreno (TM) 810"),
+       GPUId(chip_id=0x44010000, name="Adreno (TM) 810"), # KGSL (SD 7s Gen 3 / 7s Gen 4 / 6 Gen 4)
+       GPUId(chip_id=0xffff44010200, name="Adreno (TM) 812"),
+       GPUId(chip_id=0x44010200, name="Adreno (TM) 812"), # KGSL
+    ], A6xxGPUInfo(
+        CHIP.A8XX,
+        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen1, GPUProps(
+            sysmem_vpc_attr_buf_size = 32768,
+            sysmem_vpc_pos_buf_size = 12288,
+            sysmem_vpc_bv_pos_buf_size = 20480,
+            gmem_vpc_attr_buf_size = 16384,
+            gmem_vpc_pos_buf_size = 12288,
+            gmem_vpc_bv_pos_buf_size = 20480,"""
+
+assert old_810 in s, "Failed to locate Adreno 810 entry in freedreno_devices.py"
+s = s.replace(old_810, new_810, 1)
+
+old_830 = """add_gpus([
+        GPUId(chip_id=0xffff44050000, name="Adreno (TM) 830"),"""
+
+new_825_830 = """add_gpus([
+        GPUId(chip_id=0xffff44030000, name="Adreno (TM) 825"),
+        GPUId(chip_id=0x44030000, name="Adreno (TM) 825"), # KGSL (SD 8s Gen 4)
+    ], A6xxGPUInfo(
+        CHIP.A8XX,
+        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen1, GPUProps(
+            sysmem_vpc_attr_buf_size = 131072,
+            sysmem_vpc_pos_buf_size = 49152,
+            sysmem_vpc_bv_pos_buf_size = 24576,
+            gmem_vpc_attr_buf_size = 49152,
+            gmem_vpc_pos_buf_size = 24576,
+            gmem_vpc_bv_pos_buf_size = 24576,
+        )],
+        num_ccu = 4,
+        num_slices = 2,
+        tile_align_w = 64,
+        tile_align_h = 32,
+        tile_max_w = 16384,
+        tile_max_h = 16384,
+        num_vsc_pipes = 32,
+        cs_shared_mem_size = 32 * 1024,
+        wave_granularity = 2,
+        fibers_per_sp = 128 * 2 * 16,
+        raw_magic_regs = a8xx_base_raw_magic_regs,
+    ))
+
+add_gpus([
+        GPUId(chip_id=0xffff44050000, name="Adreno (TM) 830"),"""
+
+assert old_830 in s, "Failed to locate Adreno 830 entry in freedreno_devices.py"
+s = s.replace(old_830, new_825_830, 1)
+
+p.write_text(s, encoding="utf-8")
+print("Patched freedreno_devices.py for Adreno 810/812/825 KGSL")
+PY_A8XX
+  CHERRY_NOTE="${CHERRY_NOTE} Exclusive Adreno 810/812/825 build."
+fi
+
 # 4. NDK r29 compatibility fixes
 sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true
 sed -i 's/, hnd->handle/, (void \*)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
@@ -134,8 +225,8 @@ strip = '${NDK_BIN}/llvm-strip'
 pkg-config = ['env', 'PKG_CONFIG_LIBDIR=${NDK_BIN}/pkg-config', '/usr/bin/pkg-config']
 
 [built-in options]
-c_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
-cpp_args = ['-D__ANDROID__', '-O3', '-march=armv8.2-a+fp16+dotprod', '-mtune=cortex-x4', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+c_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+cpp_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
 c_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed']
 cpp_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed']
 
@@ -211,7 +302,7 @@ GITHASH="$(git rev-parse --short=10 HEAD)"
 GITHASH_FULL="$(git rev-parse HEAD)"
 VK_PATCH="$(grep -E '^#define VK_HEADER_VERSION ' include/vulkan/vulkan_core.h | awk '{print $3}' || true)"
 DRIVER_VER="Vulkan 1.4.${VK_PATCH:-367}"
-ZIP_NAME="Turnip-8Gen3-Peanuts-${MESA_VER}-${GITHASH}.zip"
+ZIP_NAME="${PKG_PREFIX}-${MESA_VER}-${GITHASH}.zip"
 
 OUT_STAGE="${WORKDIR}/pkg"
 rm -rf "${OUT_STAGE}"
@@ -221,8 +312,8 @@ cp "${SO_PATH}" "${OUT_STAGE}/libvulkan_freedreno.so"
 cat <<META > "${OUT_STAGE}/meta.json"
 {
   "schemaVersion": 1,
-  "name": "Turnip-8Gen3-Peanuts-${GITHASH}",
-  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Peanuts Native tuned (ARMv8.2-A+fp16+dotprod, tune=cortex-x4, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
+  "name": "${PKG_PREFIX}-${GITHASH}",
+  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Peanuts Native tuned (${ARCH_DESC}, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
   "author": "Alliance-Sky",
   "packageVersion": "1",
   "vendor": "Mesa",
