@@ -20,13 +20,15 @@ if [ ! -d "${WORKDIR}/${NDK_VER}" ]; then
   rm -f "${NDK_VER}-linux.zip"
 fi
 
-# 2. Mesa source (blobless clone resolves short SHAs, full SHAs, tags, or branches cleanly)
+# 2. Mesa source (shallow clone with full blobs avoids GitLab promisor fetch failures during cherry-picks)
 if [ ! -d "${SRC_DIR}/.git" ]; then
-  echo "Cloning Mesa (blobless)..."
-  git clone --filter=blob:none --no-checkout "${MESA_REPO}" "${SRC_DIR}"
+  echo "Cloning Mesa (shallow since 2026-10-01, full blobs)..."
+  git clone --shallow-since="2026-10-01" --single-branch --branch main --no-checkout "${MESA_REPO}" "${SRC_DIR}"
 fi
 git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
-git -C "${SRC_DIR}" fetch origin
+if ! git -C "${SRC_DIR}" rev-parse --verify "${MESA_REF}^{commit}" >/dev/null 2>&1; then
+  git -C "${SRC_DIR}" fetch --unshallow origin || git -C "${SRC_DIR}" fetch origin
+fi
 git -C "${SRC_DIR}" reset --hard
 git -C "${SRC_DIR}" checkout -f "${MESA_REF}"
 git -C "${SRC_DIR}" clean -fdx
