@@ -593,6 +593,14 @@ new_cmd2 = (
 assert s_cmd2.count(old_cmd2) == 1, "tu_CmdBeginRendering anchor mismatch"
 p_cmd2.write_text(s_cmd2.replace(old_cmd2, new_cmd2, 1), encoding="utf-8")
 print("Patched (Gen8): Droid-Deck lrz/0001 & tu/0001")
+# Droid-Deck autotune_bandwidth: remove 10% GMEM bandwidth penalty (11 -> 10)
+p_at = Path("src/freedreno/vulkan/tu_autotune.cc")
+s_at = p_at.read_text(encoding="utf-8")
+old_at = "         gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;\n"
+new_at = "         gmem_bandwidth = (gmem_bandwidth * 10 + total_draw_call_bandwidth) / 10;\n"
+assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
+p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
+print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -951,7 +959,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +82 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +83 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -1300,8 +1308,16 @@ new_shc = (
 assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
 p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
 print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
+# Droid-Deck autotune_bandwidth: remove 10% GMEM bandwidth penalty (11 -> 10)
+p_at = Path("src/freedreno/vulkan/tu_autotune.cc")
+s_at = p_at.read_text(encoding="utf-8")
+old_at = "         gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;\n"
+new_at = "         gmem_bandwidth = (gmem_bandwidth * 10 + total_draw_call_bandwidth) / 10;\n"
+assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
+p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
+print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +69 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
