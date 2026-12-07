@@ -376,6 +376,182 @@ new_pass = (
 assert s_nir.count(old_pass) == 1, "ir3_nir_min_lod_workaround pass anchor mismatch"
 p_nir.write_text(s_nir.replace(old_pass, new_pass, 1), encoding="utf-8")
 print("Patched (Gen8): A8XX cube_coord_hang_quirk in ir3_nir.c")
+
+# Droid-Deck/Drivers PR #24: resolve trivial array phi chains in ir3_array_to_ssa.c
+p_ssa = Path("src/freedreno/ir3/ir3_array_to_ssa.c")
+s_ssa = p_ssa.read_text(encoding="utf-8")
+old_ssa = (
+    "static struct ir3_register *\n"
+    "lookup_value(struct ir3_register *reg)\n"
+    "{\n"
+    "   if (!reg)\n"
+    "      return NULL;\n"
+    "   if (reg->instr->opc == OPC_META_PHI)\n"
+    "      return reg->instr->data;\n"
+    "   return reg;\n"
+    "}\n"
+)
+new_ssa = (
+    "static struct ir3_register *\n"
+    "lookup_value(struct ir3_register *reg)\n"
+    "{\n"
+    "   while (reg && reg->instr->opc == OPC_META_PHI) {\n"
+    "      struct ir3_register *next = reg->instr->data;\n"
+    "      if (next == reg)\n"
+    "         break;\n"
+    "      reg = next;\n"
+    "   }\n"
+    "   return reg;\n"
+    "}\n"
+)
+assert s_ssa.count(old_ssa) == 1, "ir3_array_to_ssa.c lookup_value anchor mismatch"
+p_ssa.write_text(s_ssa.replace(old_ssa, new_ssa, 1), encoding="utf-8")
+
+# Droid-Deck/Drivers PR #29: skip unused A6XX load_state CS space on A7XX+ & trim pipeline/shader suballocs
+p_sah = Path("src/freedreno/vulkan/tu_suballoc.h")
+s_sah = p_sah.read_text(encoding="utf-8")
+old_sah = "void\ntu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo);"
+new_sah = (
+    "void\n"
+    "tu_suballoc_bo_trim(struct tu_suballocator *suballoc,\n"
+    "                    struct tu_suballoc_bo *suballoc_bo,\n"
+    "                    uint32_t used_size);\n\n" + old_sah
+)
+assert s_sah.count(old_sah) == 1, "tu_suballoc.h anchor mismatch"
+p_sah.write_text(s_sah.replace(old_sah, new_sah, 1), encoding="utf-8")
+
+p_sac = Path("src/freedreno/vulkan/tu_suballoc.cc")
+s_sac = p_sac.read_text(encoding="utf-8")
+old_sac = "void\ntu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo)"
+new_sac = (
+    "void\n"
+    "tu_suballoc_bo_trim(struct tu_suballocator *suballoc,\n"
+    "                    struct tu_suballoc_bo *suballoc_bo,\n"
+    "                    uint32_t used_size)\n"
+    "{\n"
+    "   assert(used_size <= suballoc_bo->size);\n"
+    "   if (!suballoc->bo || suballoc->bo != suballoc_bo->bo)\n"
+    "      return;\n\n"
+    "   uint64_t offset = suballoc_bo->iova - suballoc->bo->iova;\n"
+    "   if (offset + suballoc_bo->size == suballoc->next_offset) {\n"
+    "      suballoc_bo->size = used_size;\n"
+    "      suballoc->next_offset = offset + used_size;\n"
+    "   }\n"
+    "}\n\n" + old_sac
+)
+assert s_sac.count(old_sac) == 1, "tu_suballoc.cc anchor mismatch"
+p_sac.write_text(s_sac.replace(old_sac, new_sac, 1), encoding="utf-8")
+
+p_tpc2 = Path("src/freedreno/vulkan/tu_pipeline.cc")
+s_tpc2 = p_tpc2.read_text(encoding="utf-8")
+tpc_edits = [
+    (
+        "         if (!binding->array_size)\n            continue;",
+        "         if (!binding->array_size ||\n"
+        "             (j == set_layout->binding_count - 1 &&\n"
+        "              set_layout->has_variable_descriptors))\n"
+        "            continue;",
+    ),
+    (
+        "      if (set_combined_state(builder, pipeline,\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {\n"
+        "         size += tu6_load_state_size(pipeline, layout);\n"
+        "      }\n"
+        "   } else {\n"
+        "      size += tu6_load_state_size(pipeline, layout);\n"
+        "   }",
+        "      if (dev->physical_device->info->chip == A6XX &&\n"
+        "          set_combined_state(builder, pipeline,\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {\n"
+        "         size += tu6_load_state_size(pipeline, layout);\n"
+        "      }\n"
+        "   } else if (dev->physical_device->info->chip == A6XX) {\n"
+        "      size += tu6_load_state_size(pipeline, layout);\n"
+        "   }",
+    ),
+    (
+        "   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);\n"
+        "   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);\n\n"
+        "   return VK_SUCCESS;\n"
+        "}",
+        "   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);\n"
+        "   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);\n\n"
+        "   return VK_SUCCESS;\n"
+        "}\n\n"
+        "static void\n"
+        "tu_pipeline_trim_cs(struct tu_device *dev, struct tu_pipeline *pipeline)\n"
+        "{\n"
+        "   if (unlikely(dev->vk.memory_trace_data.is_enabled) ||\n"
+        "       pipeline->cs.status != VK_SUCCESS || !pipeline->bo.bo)\n"
+        "      return;\n\n"
+        "   uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(&pipeline->bo));\n"
+        "   uint32_t used = (pipeline->cs.cur - start) * sizeof(uint32_t);\n"
+        "   pipeline->cs.end = pipeline->cs.cur;\n\n"
+        "   mtx_lock(&dev->pipeline_mutex);\n"
+        "   tu_suballoc_bo_trim(&dev->pipeline_suballoc, &pipeline->bo, used);\n"
+        "   mtx_unlock(&dev->pipeline_mutex);\n"
+        "}",
+    ),
+    (
+        "   tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);\n",
+        "   tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);\n"
+        "   tu_pipeline_trim_cs(builder->device, *pipeline);\n",
+    ),
+    (
+        "   if (CHIP == A6XX) {\n"
+        "      tu6_emit_load_state(dev, &pipeline->base, layout);\n"
+        "   }\n\n"
+        "   tu_append_executable(&pipeline->base, v, nir_initial_disasm);",
+        "   if (CHIP == A6XX) {\n"
+        "      tu6_emit_load_state(dev, &pipeline->base, layout);\n"
+        "   }\n"
+        "   tu_pipeline_trim_cs(dev, &pipeline->base);\n\n"
+        "   tu_append_executable(&pipeline->base, v, nir_initial_disasm);",
+    ),
+]
+for a, b in tpc_edits:
+    assert s_tpc2.count(a) == 1, f"tu_pipeline.cc anchor mismatch: {a[:55]}"
+    s_tpc2 = s_tpc2.replace(a, b, 1)
+p_tpc2.write_text(s_tpc2, encoding="utf-8")
+
+p_shc = Path("src/freedreno/vulkan/tu_shader.cc")
+s_shc = p_shc.read_text(encoding="utf-8")
+old_shc = (
+    "      if (safe_const) {\n"
+    "         tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);\n"
+    "         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL);\n"
+    "         shader->safe_const_binning_state =\n"
+    "            tu_cs_end_draw_state(&shader->cs, &sub_cs);\n"
+    "      }\n"
+    "   }\n\n"
+    "   return VK_SUCCESS;\n"
+    "}"
+)
+new_shc = (
+    "      if (safe_const) {\n"
+    "         tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);\n"
+    "         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL);\n"
+    "         shader->safe_const_binning_state =\n"
+    "            tu_cs_end_draw_state(&shader->cs, &sub_cs);\n"
+    "      }\n"
+    "   }\n\n"
+    "   if (likely(!dev->vk.memory_trace_data.is_enabled) &&\n"
+    "       shader->cs.status == VK_SUCCESS && shader->bo.bo) {\n"
+    "      uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(&shader->bo));\n"
+    "      uint32_t used = (shader->cs.cur - start) * sizeof(uint32_t);\n"
+    "      shader->cs.end = shader->cs.cur;\n"
+    "      pthread_mutex_lock(&dev->pipeline_mutex);\n"
+    "      tu_suballoc_bo_trim(&dev->pipeline_suballoc, &shader->bo, used);\n"
+    "      pthread_mutex_unlock(&dev->pipeline_mutex);\n"
+    "   }\n\n"
+    "   return VK_SUCCESS;\n"
+    "}"
+)
+assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
+p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
+print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -734,7 +910,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +78 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +80 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -907,8 +1083,184 @@ if "struct tu_serialized_nir" not in s_tph:
         s_tpc = s_tpc.replace(a, b, 1)
     p_tpc.write_text(s_tpc, encoding="utf-8")
     print("Patched (A6xx/A7xx): Droid-Deck tu/0002 serialized retained NIR")
+
+# Droid-Deck/Drivers PR #24: resolve trivial array phi chains in ir3_array_to_ssa.c
+p_ssa = Path("src/freedreno/ir3/ir3_array_to_ssa.c")
+s_ssa = p_ssa.read_text(encoding="utf-8")
+old_ssa = (
+    "static struct ir3_register *\n"
+    "lookup_value(struct ir3_register *reg)\n"
+    "{\n"
+    "   if (!reg)\n"
+    "      return NULL;\n"
+    "   if (reg->instr->opc == OPC_META_PHI)\n"
+    "      return reg->instr->data;\n"
+    "   return reg;\n"
+    "}\n"
+)
+new_ssa = (
+    "static struct ir3_register *\n"
+    "lookup_value(struct ir3_register *reg)\n"
+    "{\n"
+    "   while (reg && reg->instr->opc == OPC_META_PHI) {\n"
+    "      struct ir3_register *next = reg->instr->data;\n"
+    "      if (next == reg)\n"
+    "         break;\n"
+    "      reg = next;\n"
+    "   }\n"
+    "   return reg;\n"
+    "}\n"
+)
+assert s_ssa.count(old_ssa) == 1, "ir3_array_to_ssa.c lookup_value anchor mismatch"
+p_ssa.write_text(s_ssa.replace(old_ssa, new_ssa, 1), encoding="utf-8")
+
+# Droid-Deck/Drivers PR #29: skip unused A6XX load_state CS space on A7XX+ & trim pipeline/shader suballocs
+p_sah = Path("src/freedreno/vulkan/tu_suballoc.h")
+s_sah = p_sah.read_text(encoding="utf-8")
+old_sah = "void\ntu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo);"
+new_sah = (
+    "void\n"
+    "tu_suballoc_bo_trim(struct tu_suballocator *suballoc,\n"
+    "                    struct tu_suballoc_bo *suballoc_bo,\n"
+    "                    uint32_t used_size);\n\n" + old_sah
+)
+assert s_sah.count(old_sah) == 1, "tu_suballoc.h anchor mismatch"
+p_sah.write_text(s_sah.replace(old_sah, new_sah, 1), encoding="utf-8")
+
+p_sac = Path("src/freedreno/vulkan/tu_suballoc.cc")
+s_sac = p_sac.read_text(encoding="utf-8")
+old_sac = "void\ntu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo)"
+new_sac = (
+    "void\n"
+    "tu_suballoc_bo_trim(struct tu_suballocator *suballoc,\n"
+    "                    struct tu_suballoc_bo *suballoc_bo,\n"
+    "                    uint32_t used_size)\n"
+    "{\n"
+    "   assert(used_size <= suballoc_bo->size);\n"
+    "   if (!suballoc->bo || suballoc->bo != suballoc_bo->bo)\n"
+    "      return;\n\n"
+    "   uint64_t offset = suballoc_bo->iova - suballoc->bo->iova;\n"
+    "   if (offset + suballoc_bo->size == suballoc->next_offset) {\n"
+    "      suballoc_bo->size = used_size;\n"
+    "      suballoc->next_offset = offset + used_size;\n"
+    "   }\n"
+    "}\n\n" + old_sac
+)
+assert s_sac.count(old_sac) == 1, "tu_suballoc.cc anchor mismatch"
+p_sac.write_text(s_sac.replace(old_sac, new_sac, 1), encoding="utf-8")
+
+p_tpc2 = Path("src/freedreno/vulkan/tu_pipeline.cc")
+s_tpc2 = p_tpc2.read_text(encoding="utf-8")
+tpc_edits = [
+    (
+        "         if (!binding->array_size)\n            continue;",
+        "         if (!binding->array_size ||\n"
+        "             (j == set_layout->binding_count - 1 &&\n"
+        "              set_layout->has_variable_descriptors))\n"
+        "            continue;",
+    ),
+    (
+        "      if (set_combined_state(builder, pipeline,\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {\n"
+        "         size += tu6_load_state_size(pipeline, layout);\n"
+        "      }\n"
+        "   } else {\n"
+        "      size += tu6_load_state_size(pipeline, layout);\n"
+        "   }",
+        "      if (dev->physical_device->info->chip == A6XX &&\n"
+        "          set_combined_state(builder, pipeline,\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |\n"
+        "                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {\n"
+        "         size += tu6_load_state_size(pipeline, layout);\n"
+        "      }\n"
+        "   } else if (dev->physical_device->info->chip == A6XX) {\n"
+        "      size += tu6_load_state_size(pipeline, layout);\n"
+        "   }",
+    ),
+    (
+        "   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);\n"
+        "   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);\n\n"
+        "   return VK_SUCCESS;\n"
+        "}",
+        "   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);\n"
+        "   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);\n\n"
+        "   return VK_SUCCESS;\n"
+        "}\n\n"
+        "static void\n"
+        "tu_pipeline_trim_cs(struct tu_device *dev, struct tu_pipeline *pipeline)\n"
+        "{\n"
+        "   if (unlikely(dev->vk.memory_trace_data.is_enabled) ||\n"
+        "       pipeline->cs.status != VK_SUCCESS || !pipeline->bo.bo)\n"
+        "      return;\n\n"
+        "   uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(&pipeline->bo));\n"
+        "   uint32_t used = (pipeline->cs.cur - start) * sizeof(uint32_t);\n"
+        "   pipeline->cs.end = pipeline->cs.cur;\n\n"
+        "   mtx_lock(&dev->pipeline_mutex);\n"
+        "   tu_suballoc_bo_trim(&dev->pipeline_suballoc, &pipeline->bo, used);\n"
+        "   mtx_unlock(&dev->pipeline_mutex);\n"
+        "}",
+    ),
+    (
+        "   tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);\n",
+        "   tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);\n"
+        "   tu_pipeline_trim_cs(builder->device, *pipeline);\n",
+    ),
+    (
+        "   if (CHIP == A6XX) {\n"
+        "      tu6_emit_load_state(dev, &pipeline->base, layout);\n"
+        "   }\n\n"
+        "   tu_append_executable(&pipeline->base, v, nir_initial_disasm);",
+        "   if (CHIP == A6XX) {\n"
+        "      tu6_emit_load_state(dev, &pipeline->base, layout);\n"
+        "   }\n"
+        "   tu_pipeline_trim_cs(dev, &pipeline->base);\n\n"
+        "   tu_append_executable(&pipeline->base, v, nir_initial_disasm);",
+    ),
+]
+for a, b in tpc_edits:
+    assert s_tpc2.count(a) == 1, f"tu_pipeline.cc anchor mismatch: {a[:55]}"
+    s_tpc2 = s_tpc2.replace(a, b, 1)
+p_tpc2.write_text(s_tpc2, encoding="utf-8")
+
+p_shc = Path("src/freedreno/vulkan/tu_shader.cc")
+s_shc = p_shc.read_text(encoding="utf-8")
+old_shc = (
+    "      if (safe_const) {\n"
+    "         tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);\n"
+    "         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL);\n"
+    "         shader->safe_const_binning_state =\n"
+    "            tu_cs_end_draw_state(&shader->cs, &sub_cs);\n"
+    "      }\n"
+    "   }\n\n"
+    "   return VK_SUCCESS;\n"
+    "}"
+)
+new_shc = (
+    "      if (safe_const) {\n"
+    "         tu_cs_begin_sub_stream(&shader->cs, vpc_size, &sub_cs);\n"
+    "         TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, NULL, NULL, NULL, safe_const, NULL);\n"
+    "         shader->safe_const_binning_state =\n"
+    "            tu_cs_end_draw_state(&shader->cs, &sub_cs);\n"
+    "      }\n"
+    "   }\n\n"
+    "   if (likely(!dev->vk.memory_trace_data.is_enabled) &&\n"
+    "       shader->cs.status == VK_SUCCESS && shader->bo.bo) {\n"
+    "      uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(&shader->bo));\n"
+    "      uint32_t used = (shader->cs.cur - start) * sizeof(uint32_t);\n"
+    "      shader->cs.end = shader->cs.cur;\n"
+    "      pthread_mutex_lock(&dev->pipeline_mutex);\n"
+    "      tu_suballoc_bo_trim(&dev->pipeline_suballoc, &shader->bo, used);\n"
+    "      pthread_mutex_unlock(&dev->pipeline_mutex);\n"
+    "   }\n\n"
+    "   return VK_SUCCESS;\n"
+    "}"
+)
+assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
+p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
+print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
 PY
-    CHERRY_NOTE=" +67 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +69 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
