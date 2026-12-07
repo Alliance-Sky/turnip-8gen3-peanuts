@@ -18,7 +18,7 @@ if [ "${VARIANT}" = "gen8" ]; then
   PKG_PREFIX="Turnip-Peanuts-A8xx-Gen8"
   SRC_DIR="${WORKDIR}/mesa-gen8"
 else
-  SDK_VER="${SDK_VER:-33}"
+  SDK_VER="${SDK_VER:-31}"
   TARGET_MARCH="armv8.2-a+fp16+dotprod"
   TARGET_MTUNE="cortex-x4"
   ARCH_DESC="ARMv8.2-A+fp16+dotprod, tune=cortex-x4"
@@ -1034,9 +1034,7 @@ else
       93cf589e45 # ir3/ra: Fix spillall without merged regs
       3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
       25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
-      # Additional 3 safest upstream NIR correctness cherry-picks
-      8b4443e756 # nir/opt_preamble fix
-      5c8e91c069 # nir/opt_preamble fix
+      # Additional safest upstream NIR correctness cherry-pick
       895b9ed8a5 # nir: require nnan and nsz for dot-product zero removal
     )
     for sha in "${CHERRY_PICKS[@]}"; do
@@ -1317,7 +1315,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +68 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
