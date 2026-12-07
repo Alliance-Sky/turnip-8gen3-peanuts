@@ -552,6 +552,47 @@ new_shc = (
 assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
 p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
 print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
+
+# Droid-Deck lrz/0001: reset A8XX LRZ_CNTL after FD_LRZ_FLUSH at end of tiling
+p_lrz2 = Path("src/freedreno/vulkan/tu_lrz.cc")
+s_lrz2 = p_lrz2.read_text(encoding="utf-8")
+old_lrz2 = (
+    "   } else {\n"
+    "      tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_FLUSH);\n"
+    "   }\n"
+    "}\n"
+    "TU_GENX(tu_lrz_tiling_end);"
+)
+new_lrz2 = (
+    "   } else {\n"
+    "      tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_FLUSH);\n"
+    "   }\n\n"
+    "   if (CHIP >= A8XX)\n"
+    "      tu6_write_lrz_cntl<CHIP>(cmd, cs, {});\n"
+    "}\n"
+    "TU_GENX(tu_lrz_tiling_end);"
+)
+assert s_lrz2.count(old_lrz2) == 1, "tu_lrz_tiling_end anchor mismatch"
+p_lrz2.write_text(s_lrz2.replace(old_lrz2, new_lrz2, 1), encoding="utf-8")
+
+# Droid-Deck tu/0001: emit pending cache flushes when starting a suspended render pass chain
+p_cmd2 = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
+s_cmd2 = p_cmd2.read_text(encoding="utf-8")
+old_cmd2 = (
+    "   cmd->state.suspending = suspending;\n"
+    "   cmd->state.resuming = resuming;\n\n"
+    "   if (!resuming && cmd->device->dbg_renderpass_stomp_cs) {"
+)
+new_cmd2 = (
+    "   cmd->state.suspending = suspending;\n"
+    "   cmd->state.resuming = resuming;\n\n"
+    "   if (suspending && !resuming)\n"
+    "      tu_emit_cache_flush<CHIP>(cmd);\n\n"
+    "   if (!resuming && cmd->device->dbg_renderpass_stomp_cs) {"
+)
+assert s_cmd2.count(old_cmd2) == 1, "tu_CmdBeginRendering anchor mismatch"
+p_cmd2.write_text(s_cmd2.replace(old_cmd2, new_cmd2, 1), encoding="utf-8")
+print("Patched (Gen8): Droid-Deck lrz/0001 & tu/0001")
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -910,7 +951,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +80 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +82 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
