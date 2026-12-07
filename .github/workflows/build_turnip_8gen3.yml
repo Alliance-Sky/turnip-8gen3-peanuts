@@ -77,8 +77,8 @@ jobs:
 
           | Driver ZIP | Supported GPUs / Snapdragons | Android | Base & Patches |
           |---|---|---|---|
-          | **`{os.environ["STD_ZIP_NAME"]}`** | **Adreno 6xx & 7xx** — SD 865 / 870 / 888 (650/660), 7 Gen 3 (720), 7+ Gen 2/3 (725/732), 8 Gen 1 / 8+ Gen 1 (730), 8s Gen 3 (735), 8 Gen 2 (740), 8 Gen 3 (750) | Android 12+ (API 31) | Mesa `{os.environ["GITHASH"]}` + **71** audited `tu`/`ir3`/`nir` patches |
-          | **`{os.environ["GEN8_ZIP_NAME"]}`** | **Adreno 8xx (Gen 8)** — SD 6 Gen 4 & 7s Gen 3/4 (810), 8s Gen 4 (825), 8 Elite (830), 8 Elite Gen 5 (840), Adreno 829 | Android 14+ (API 34) | `whitebelyash/mesa-unified` `turnip/gen8` `{os.environ["GEN8_HASH"]}` + **83** audited `tu`/`kgsl`/`a8xx`/`ir3` patches |
+          | **`{os.environ["STD_ZIP_NAME"]}`** | **Adreno 6xx & 7xx** — SD 865 / 870 / 888 (650/660), 7 Gen 3 (720), 7+ Gen 2/3 (725/732), 8 Gen 1 / 8+ Gen 1 (730), 8s Gen 3 (735), 8 Gen 2 (740), 8 Gen 3 (750) | Android 12+ (API 31) | Mesa `{os.environ["GITHASH"]}` + **70** audited `tu`/`ir3`/`nir` patches |
+          | **`{os.environ["GEN8_ZIP_NAME"]}`** | **Adreno 8xx (Gen 8)** — SD 6 Gen 4 & 7s Gen 3/4 (810), 8s Gen 4 (825), 8 Elite (830), 8 Elite Gen 5 (840), Adreno 829 | Android 14+ (API 34) | `whitebelyash/mesa-unified` `turnip/gen8` `{os.environ["GEN8_HASH"]}` + **82** audited `tu`/`kgsl`/`a8xx`/`ir3` patches |
 
           ## Peanuts Native Tunings (Both Variants)
           - **GPU clock floor fix:** `KGSL_CONTEXT_PWR_CONSTRAINT` in `kgsl_submitqueue_new()` so `DM_VK_GPU_FLOOR` raises GPU clocks natively without root.

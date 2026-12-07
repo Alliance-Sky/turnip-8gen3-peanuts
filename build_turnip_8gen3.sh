@@ -377,36 +377,6 @@ assert s_nir.count(old_pass) == 1, "ir3_nir_min_lod_workaround pass anchor misma
 p_nir.write_text(s_nir.replace(old_pass, new_pass, 1), encoding="utf-8")
 print("Patched (Gen8): A8XX cube_coord_hang_quirk in ir3_nir.c")
 
-# Droid-Deck/Drivers PR #24: resolve trivial array phi chains in ir3_array_to_ssa.c
-p_ssa = Path("src/freedreno/ir3/ir3_array_to_ssa.c")
-s_ssa = p_ssa.read_text(encoding="utf-8")
-old_ssa = (
-    "static struct ir3_register *\n"
-    "lookup_value(struct ir3_register *reg)\n"
-    "{\n"
-    "   if (!reg)\n"
-    "      return NULL;\n"
-    "   if (reg->instr->opc == OPC_META_PHI)\n"
-    "      return reg->instr->data;\n"
-    "   return reg;\n"
-    "}\n"
-)
-new_ssa = (
-    "static struct ir3_register *\n"
-    "lookup_value(struct ir3_register *reg)\n"
-    "{\n"
-    "   while (reg && reg->instr->opc == OPC_META_PHI) {\n"
-    "      struct ir3_register *next = reg->instr->data;\n"
-    "      if (next == reg)\n"
-    "         break;\n"
-    "      reg = next;\n"
-    "   }\n"
-    "   return reg;\n"
-    "}\n"
-)
-assert s_ssa.count(old_ssa) == 1, "ir3_array_to_ssa.c lookup_value anchor mismatch"
-p_ssa.write_text(s_ssa.replace(old_ssa, new_ssa, 1), encoding="utf-8")
-
 # Droid-Deck/Drivers PR #29: skip unused A6XX load_state CS space on A7XX+ & trim pipeline/shader suballocs
 p_sah = Path("src/freedreno/vulkan/tu_suballoc.h")
 s_sah = p_sah.read_text(encoding="utf-8")
@@ -551,7 +521,7 @@ new_shc = (
 )
 assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
 p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
-print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
+print("Patched: Droid-Deck PR #29 (suballoc CS trim)")
 
 # Droid-Deck lrz/0001: reset A8XX LRZ_CNTL after FD_LRZ_FLUSH at end of tiling
 p_lrz2 = Path("src/freedreno/vulkan/tu_lrz.cc")
@@ -959,7 +929,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +83 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +82 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -1133,36 +1103,6 @@ if "struct tu_serialized_nir" not in s_tph:
     p_tpc.write_text(s_tpc, encoding="utf-8")
     print("Patched (A6xx/A7xx): Droid-Deck tu/0002 serialized retained NIR")
 
-# Droid-Deck/Drivers PR #24: resolve trivial array phi chains in ir3_array_to_ssa.c
-p_ssa = Path("src/freedreno/ir3/ir3_array_to_ssa.c")
-s_ssa = p_ssa.read_text(encoding="utf-8")
-old_ssa = (
-    "static struct ir3_register *\n"
-    "lookup_value(struct ir3_register *reg)\n"
-    "{\n"
-    "   if (!reg)\n"
-    "      return NULL;\n"
-    "   if (reg->instr->opc == OPC_META_PHI)\n"
-    "      return reg->instr->data;\n"
-    "   return reg;\n"
-    "}\n"
-)
-new_ssa = (
-    "static struct ir3_register *\n"
-    "lookup_value(struct ir3_register *reg)\n"
-    "{\n"
-    "   while (reg && reg->instr->opc == OPC_META_PHI) {\n"
-    "      struct ir3_register *next = reg->instr->data;\n"
-    "      if (next == reg)\n"
-    "         break;\n"
-    "      reg = next;\n"
-    "   }\n"
-    "   return reg;\n"
-    "}\n"
-)
-assert s_ssa.count(old_ssa) == 1, "ir3_array_to_ssa.c lookup_value anchor mismatch"
-p_ssa.write_text(s_ssa.replace(old_ssa, new_ssa, 1), encoding="utf-8")
-
 # Droid-Deck/Drivers PR #29: skip unused A6XX load_state CS space on A7XX+ & trim pipeline/shader suballocs
 p_sah = Path("src/freedreno/vulkan/tu_suballoc.h")
 s_sah = p_sah.read_text(encoding="utf-8")
@@ -1307,7 +1247,7 @@ new_shc = (
 )
 assert s_shc.count(old_shc) == 1, "tu_shader.cc anchor mismatch"
 p_shc.write_text(s_shc.replace(old_shc, new_shc, 1), encoding="utf-8")
-print("Patched: Droid-Deck PR #24 (ir3_array_to_ssa) & PR #29 (suballoc CS trim)")
+print("Patched: Droid-Deck PR #29 (suballoc CS trim)")
 # Droid-Deck autotune_bandwidth: remove 10% GMEM bandwidth penalty (11 -> 10)
 p_at = Path("src/freedreno/vulkan/tu_autotune.cc")
 s_at = p_at.read_text(encoding="utf-8")
@@ -1317,7 +1257,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +69 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
