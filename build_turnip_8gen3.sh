@@ -15,14 +15,14 @@ if [ "${VARIANT}" = "gen8" ]; then
   TARGET_MARCH="armv8.6-a+fp16+dotprod"
   TARGET_MTUNE="cortex-x4"
   ARCH_DESC="ARMv8.6-A+fp16+dotprod (no-SVE), tune=cortex-x4"
-  PKG_PREFIX="Turnip-Gen8-Peanuts"
+  PKG_PREFIX="Turnip-Peanuts-A8xx-Gen8"
   SRC_DIR="${WORKDIR}/mesa-gen8"
 else
   SDK_VER="${SDK_VER:-33}"
   TARGET_MARCH="armv8.2-a+fp16+dotprod"
   TARGET_MTUNE="cortex-x4"
   ARCH_DESC="ARMv8.2-A+fp16+dotprod, tune=cortex-x4"
-  PKG_PREFIX="Turnip-8Gen3-Peanuts"
+  PKG_PREFIX="Turnip-Peanuts-A6xx-A7xx"
   SRC_DIR="${WORKDIR}/mesa"
 fi
 

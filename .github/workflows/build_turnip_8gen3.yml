@@ -56,19 +56,43 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: turnip-peanuts
-          path: turnip_workdir/Turnip-*-Peanuts-*.zip
+          path: turnip_workdir/Turnip-Peanuts-*.zip
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          STD_ZIP="$(ls -t turnip_workdir/Turnip-8Gen3-Peanuts-*.zip | head -1)"
-          GEN8_ZIP="$(ls -t turnip_workdir/Turnip-Gen8-Peanuts-*.zip | head -1)"
+          STD_ZIP="$(ls -t turnip_workdir/Turnip-Peanuts-A6xx-A7xx-*.zip | head -1)"
+          GEN8_ZIP="$(ls -t turnip_workdir/Turnip-Peanuts-A8xx-Gen8-*.zip | head -1)"
           GITHASH="$(git -C turnip_workdir/mesa rev-parse --short=10 HEAD)"
           GEN8_HASH="$(git -C turnip_workdir/mesa-gen8 rev-parse --short=10 HEAD)"
           TAG="turnip-peanuts-${GITHASH}-r${{ github.run_number }}"
+
+          export STD_ZIP_NAME="$(basename "${STD_ZIP}")"
+          export GEN8_ZIP_NAME="$(basename "${GEN8_ZIP}")"
+          export GITHASH GEN8_HASH
+          python3 -c '
+          import os, pathlib, textwrap
+          notes = f"""## Which Driver to Download
+
+          | Driver ZIP | Supported GPUs / Snapdragons | Android | Base & Patches |
+          |---|---|---|---|
+          | **`{os.environ["STD_ZIP_NAME"]}`** | **Adreno 6xx & 7xx** — SD 865 / 870 / 888 (650/660), 7 Gen 3 (720), 7+ Gen 2/3 (725/732), 8 Gen 1 / 8+ Gen 1 (730), 8s Gen 3 (735), 8 Gen 2 (740), 8 Gen 3 (750) | Android 13+ (API 33) | Mesa `{os.environ["GITHASH"]}` + **71** audited `tu`/`ir3`/`nir` patches |
+          | **`{os.environ["GEN8_ZIP_NAME"]}`** | **Adreno 8xx (Gen 8)** — SD 6 Gen 4 & 7s Gen 3/4 (810), 8s Gen 4 (825), 8 Elite (830), 8 Elite Gen 5 (840), Adreno 829 | Android 14+ (API 34) | `whitebelyash/mesa-unified` `turnip/gen8` `{os.environ["GEN8_HASH"]}` + **83** audited `tu`/`kgsl`/`a8xx`/`ir3` patches |
+
+          ## Peanuts Native Tunings (Both Variants)
+          - **GPU clock floor fix:** `KGSL_CONTEXT_PWR_CONSTRAINT` in `kgsl_submitqueue_new()` so `DM_VK_GPU_FLOOR` raises GPU clocks natively without root.
+          - **Compiler & Linker:** NDK r29, `-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed`, `-Db_ndebug=true`, KGSL-only, strict IEEE FP preserved.
+          - **Target ISA:** `armv8.2-a+fp16+dotprod` (`cortex-x4` tune) for A6xx/A7xx; `armv8.6-a+fp16+dotprod` (`cortex-x4` tune, no SVE) for Gen 8.
+
+          ## Install in Peanuts Native
+          **Settings → GPU driver → Install… → Pick a zip…** and select the ZIP matching your GPU.
+          """
+          pathlib.Path("release_notes.md").write_text(textwrap.dedent(notes), encoding="utf-8")
+          '
+
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Turnip Peanuts (${GITHASH} / Gen8 ${GEN8_HASH})" \
-            --notes "Peanuts Native tuned Turnip builds (\`-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed\`, \`-Db_ndebug=true\`, KGSL-only, \`KGSL_CONTEXT_PWR_CONSTRAINT\` GPU clock floor fix, NDK r29).\n\n- **Turnip-8Gen3-Peanuts** (Mesa \`${GITHASH}\` + 71 audited \`tu\`/\`ir3\` cherry-picks): **Adreno 6xx / 7xx ONLY** — SD 865/888, 7 Gen 3, 7+ Gen 2/3, 8s Gen 3, 8 Gen 1/2/3 (\`-march=armv8.2-a+fp16+dotprod -mtune=cortex-x4\`, API 33).\n- **Turnip-Gen8-Peanuts** (\`whitebelyash/mesa-unified\` \`turnip/gen8\` \`${GEN8_HASH}\` + 83 audited \`tu\`/\`kgsl\`/\`a8xx\`/\`ir3\` cherry-picks): **Adreno 8xx (Gen 8)** — SD 8 Elite (Adreno 830), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 & 7s Gen 4 (810), 6 Gen 4 (810) (\`-march=armv8.6-a+fp16+dotprod -mtune=cortex-x4\`, API 34)." \
+            --notes-file release_notes.md \
             "${STD_ZIP}" "${GEN8_ZIP}"
