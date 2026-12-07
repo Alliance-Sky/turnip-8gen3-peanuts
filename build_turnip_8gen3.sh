@@ -825,35 +825,16 @@ else
     echo "Applying scoped cd30db68fc (util/u_idalloc: keep sparse allocations inside their segment)..."
     git diff cd30db68fc^ cd30db68fc -- src/util/u_idalloc.c | git apply
 
-    # Audited A6xx/A7xx perf & stability fixes (Mesa MR 46926 / Banners-Turnip / StevenMXZ / WinNative):
-    # 1) Mesa MR 46926: narrow A630/A650 D32S8 LATE_Z workaround to stencil_test_enable (recovers A6xx perf)
-    # 2) A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
+    # Audited A6xx/A7xx stability fixes (Banners-Turnip / StevenMXZ / WinNative):
+    # - A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
+    # - Keep upstream A630/A650 D32S8 EARLY_Z_LATE_Z -> LATE_Z workaround intact (avoids A650 GPU hangs)
     # Note: Do NOT hardcode enable_tp_ubwc_flag_hint on FD740 — Peanuts Native's vka_driver.c auto-sets
     # FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0> to match the device's system driver (v7xx=1, v6xx=0).
     python3 - <<'PY'
 import re
 from pathlib import Path
 
-# 1) Mesa MR 46926 (A6xx D32S8 LATE_Z narrowing)
-p_cmd = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
-s_cmd = p_cmd.read_text(encoding="utf-8")
-old_z = (
-    "   /* A630/A650 hangs with this combination of states. */\n"
-    "   if (CHIP == A6XX && zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&\n"
-    "       fs_kill_fragments)\n"
-    "      zmode = A6XX_LATE_Z;\n"
-)
-new_z = (
-    "   /* A630/A650 hangs with this combination of states (Mesa MR 46926: only with stencil test on). */\n"
-    "   if (CHIP == A6XX && zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&\n"
-    "       fs_kill_fragments && stencil_test_enable)\n"
-    "      zmode = A6XX_LATE_Z;\n"
-)
-assert s_cmd.count(old_z) == 1, "MR 46926 anchor not found in tu_cmd_buffer.cc"
-p_cmd.write_text(s_cmd.replace(old_z, new_z, 1), encoding="utf-8")
-print("Patched (A6xx): Mesa MR 46926 D32S8 LATE_Z narrowing")
-
-# 2) A7xx gen1 (A720/A725/A730) quirks
+# 1) A7xx gen1 (A720/A725/A730) quirks
 p_devs = Path("src/freedreno/common/freedreno_devices.py")
 s_devs = p_devs.read_text(encoding="utf-8")
 m = re.search(r"^a7xx_gen1 = GPUProps\(\n((?:[ \t]+.*\n|\n)*?)^[ \t]*\)", s_devs, re.M)
@@ -927,7 +908,7 @@ if "struct tu_serialized_nir" not in s_tph:
     p_tpc.write_text(s_tpc, encoding="utf-8")
     print("Patched (A6xx/A7xx): Droid-Deck tu/0002 serialized retained NIR")
 PY
-    CHERRY_NOTE=" +68 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +67 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
