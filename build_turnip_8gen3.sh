@@ -150,7 +150,6 @@ if [ "${VARIANT}" = "gen8" ]; then
       93cf589e45 # ir3/ra: Fix spillall without merged regs
       3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
       25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
-      905c83903d # ir3: only fuse imad24 if the imul24 is only used by iadd
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
@@ -960,7 +959,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +84 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +83 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -1038,7 +1037,6 @@ else
       # Additional safest upstream NIR correctness cherry-pick
       895b9ed8a5 # nir: require nnan and nsz for dot-product zero removal
       7a43431e65 # tu: Enable generic clear on all A7XX
-      905c83903d # ir3: only fuse imad24 if the imul24 is only used by iadd
       35043582a9 # ir3: fuse umad24
     )
     for sha in "${CHERRY_PICKS[@]}"; do
@@ -1319,7 +1317,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +71 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
