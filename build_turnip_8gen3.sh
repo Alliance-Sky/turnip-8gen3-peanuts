@@ -217,6 +217,159 @@ for old, new in edits:
     s_pipe = s_pipe.replace(old, new, 1)
 p_pipe.write_text(s_pipe, encoding="utf-8")
 print("Patched (Gen8): A8XX GRAS_LRZ_COLOR_COMP_MASK in tu_pipeline.cc")
+
+# 3) A8XX RB_RESOLVE_CR_CNTL = 1 in a8xx_base_raw_magic_regs (Vauzi-17 / DroidDeck)
+old_rcr = (
+    "        [A6XXRegs.REG_A7XX_RB_LRZ_CNTL2,      0x00000000],\n"
+    "        [A6XXRegs.REG_A8XX_RB_RESOLVE_CNTL_5, 0x00000001],\n"
+)
+new_rcr = (
+    "        [A6XXRegs.REG_A7XX_RB_LRZ_CNTL2,      0x00000000],\n"
+    "        [A6XXRegs.REG_A8XX_RB_RESOLVE_CR_CNTL, 0x00000001],\n"
+    "        [A6XXRegs.REG_A8XX_RB_RESOLVE_CNTL_5, 0x00000001],\n"
+)
+assert s_dev.count(old_rcr) == 1, "RB_RESOLVE_CR_CNTL anchor mismatch"
+s_dev = s_dev.replace(old_rcr, new_rcr, 1)
+
+# 4) A8XX cube_coord_hang_quirk = True in freedreno_devices.py (MaxsTechReview)
+old_a8 = "a8xx_base = GPUProps(\n"
+new_a8 = "a8xx_base = GPUProps(\n        cube_coord_hang_quirk = True,\n"
+assert s_dev.count(old_a8) == 1, "a8xx_base GPUProps anchor mismatch"
+s_dev = s_dev.replace(old_a8, new_a8, 1)
+compile(s_dev, str(p_dev), "exec")
+p_dev.write_text(s_dev, encoding="utf-8")
+print("Patched (Gen8): RB_RESOLVE_CR_CNTL=1 & cube_coord_hang_quirk=True")
+
+# 5) A8XX FORCE_BI_DIR_LRZ_DISABLE in sysmem/disabled-LRZ + SP hysteresis (Vauzi-17 / DroidDeck)
+p_cmd = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
+s_cmd = p_cmd.read_text(encoding="utf-8")
+cmd_edits = [
+    (
+        "   bool cons_vis_in_binning;\n};\n",
+        "   bool cons_vis_in_binning;\n   bool force_bi_dir_lrz_disable;\n};\n",
+    ),
+    (
+        "                                 .cons_vis_in_binning = p.cons_vis_in_binning, ));\n",
+        "                                 .cons_vis_in_binning = p.cons_vis_in_binning,\n"
+        "                                 .force_bi_dir_lrz_disable = p.force_bi_dir_lrz_disable, ));\n",
+    ),
+    (
+        "         .force_lrz_dis = CHIP >= A7XX && disable_lrz,\n      });\n",
+        "         .force_lrz_dis = CHIP >= A7XX && disable_lrz,\n"
+        "         .force_bi_dir_lrz_disable = CHIP >= A8XX && disable_lrz,\n      });\n",
+    ),
+    (
+        "         cmd->device->physical_device->info->props.has_lrz_feedback\n"
+        "            ? LRZ_FEEDBACK_EARLY_Z_OR_EARLY_Z_LATE_Z\n"
+        "            : LRZ_FEEDBACK_NONE,\n   });\n",
+        "         cmd->device->physical_device->info->props.has_lrz_feedback\n"
+        "            ? LRZ_FEEDBACK_EARLY_Z_OR_EARLY_Z_LATE_Z\n"
+        "            : LRZ_FEEDBACK_NONE,\n"
+        "      .force_bi_dir_lrz_disable = CHIP >= A8XX,\n   });\n",
+    ),
+    (
+        "   if (CHIP >= A8XX)\n      tu_cs_emit_regs(cs, SP_ALPHA_TEST_CNTL(CHIP));\n",
+        "   if (CHIP >= A8XX) {\n"
+        "      tu_cs_emit_regs(cs, SP_ALPHA_TEST_CNTL(CHIP));\n"
+        "      tu_cs_emit_regs(cs, SP_PS_HYSTERESIS(CHIP, .dword = 0x00000c00));\n"
+        "      tu_cs_emit_regs(cs, SP_VS_HYSTERESIS(CHIP, .dword = 0x00000400));\n"
+        "      tu_cs_emit_regs(cs, SP_CS_HYSTERESIS(CHIP, .dword = 0x00000400));\n"
+        "   }\n",
+    ),
+]
+for old, new in cmd_edits:
+    assert s_cmd.count(old) == 1, f"tu_cmd_buffer.cc anchor mismatch: {old[:45]}"
+    s_cmd = s_cmd.replace(old, new, 1)
+p_cmd.write_text(s_cmd, encoding="utf-8")
+
+p_lrz = Path("src/freedreno/vulkan/tu_lrz.cc")
+s_lrz = p_lrz.read_text(encoding="utf-8")
+old_lrz = "      const struct tu_reg_value reg = GRAS_SC_BIN_CNTL(CHIP, .force_lrz_dis = true);\n"
+new_lrz = (
+    "      const struct tu_reg_value reg = GRAS_SC_BIN_CNTL(CHIP, .force_lrz_dis = true,\n"
+    "                                                             .force_bi_dir_lrz_disable = CHIP >= A8XX);\n"
+)
+assert s_lrz.count(old_lrz) == 1, "tu_lrz.cc anchor mismatch"
+p_lrz.write_text(s_lrz.replace(old_lrz, new_lrz, 1), encoding="utf-8")
+print("Patched (Gen8): FORCE_BI_DIR_LRZ_DISABLE & SP hysteresis")
+
+# 6) A8XX cube-map NaN/zero coordinate sanitizer in freedreno_dev_info.h & ir3_nir.c
+p_di = Path("src/freedreno/common/freedreno_dev_info.h")
+s_di = p_di.read_text(encoding="utf-8")
+old_di = "   } props;\n"
+new_di = "      bool cube_coord_hang_quirk;\n   } props;\n"
+assert s_di.count(old_di) == 1, "freedreno_dev_info.h props anchor mismatch"
+p_di.write_text(s_di.replace(old_di, new_di, 1), encoding="utf-8")
+
+p_nir = Path("src/freedreno/ir3/ir3_nir.c")
+s_nir = p_nir.read_text(encoding="utf-8")
+cube_fn = """static bool
+ir3_nir_lower_cube_coord_cb(struct nir_builder *b, nir_tex_instr *tex,
+                            void *_data)
+{
+   if (tex->sampler_dim != GLSL_SAMPLER_DIM_CUBE)
+      return false;
+
+   int src_idx = nir_tex_instr_src_index(tex, nir_tex_src_coord);
+   if (src_idx < 0)
+      return false;
+
+   b->cursor = nir_before_instr(&tex->instr);
+
+   nir_def *coord = tex->src[src_idx].src.ssa;
+   unsigned bit_size = coord->bit_size;
+   nir_def *dir = nir_trim_vector(b, coord, 3);
+   nir_def *max = nir_imm_floatN_t(b, bit_size == 16 ? 65504.0 : FLT_MAX,
+                                   bit_size);
+
+   dir = nir_bcsel(b, nir_fisnan(b, dir), nir_imm_zero(b, 3, bit_size), dir);
+   dir = nir_fclamp(b, dir, nir_fneg(b, max), max);
+
+   nir_def *abs = nir_fabs(b, dir);
+   nir_def *major = nir_fmax(b, nir_fmax(b, nir_channel(b, abs, 0),
+                                         nir_channel(b, abs, 1)),
+                             nir_channel(b, abs, 2));
+   nir_def *z = nir_bcsel(b, nir_feq_imm(b, major, 0.0),
+                          nir_imm_floatN_t(b, 1.0, bit_size),
+                          nir_channel(b, dir, 2));
+
+   nir_def *comps[4] = {
+      nir_channel(b, dir, 0),
+      nir_channel(b, dir, 1),
+      z,
+   };
+   if (coord->num_components > 3)
+      comps[3] = nir_channel(b, coord, 3);
+
+   nir_src_rewrite(&tex->src[src_idx].src,
+                   nir_vec(b, comps, coord->num_components));
+   return true;
+}
+
+static bool
+ir3_nir_lower_cube_coord(nir_shader *shader)
+{
+   return nir_shader_tex_pass(shader, ir3_nir_lower_cube_coord_cb,
+                              nir_metadata_control_flow, NULL);
+}
+
+void
+ir3_finalize_nir(struct ir3_compiler *compiler,"""
+assert s_nir.count("void\nir3_finalize_nir(struct ir3_compiler *compiler,") == 1, "ir3_finalize_nir anchor mismatch"
+s_nir = s_nir.replace("void\nir3_finalize_nir(struct ir3_compiler *compiler,", cube_fn, 1)
+
+old_pass = (
+    "   NIR_PASS(_, s, ir3_nir_lower_sparse_residency);\n"
+    "   NIR_PASS(_, s, ir3_nir_min_lod_workaround);\n"
+)
+new_pass = (
+    old_pass +
+    "\n   if (compiler->info->props.cube_coord_hang_quirk)\n"
+    "      NIR_PASS(_, s, ir3_nir_lower_cube_coord);\n"
+)
+assert s_nir.count(old_pass) == 1, "ir3_nir_min_lod_workaround pass anchor mismatch"
+p_nir.write_text(s_nir.replace(old_pass, new_pass, 1), encoding="utf-8")
+print("Patched (Gen8): A8XX cube_coord_hang_quirk in ir3_nir.c")
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -575,7 +728,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +70 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +74 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -646,6 +799,10 @@ else
       6259aefc   # ir3: use the fp32 udiv correction path
       c6032750   # ir3/a7xx: Add and handle QCTDD11168486_ep_ldc_k_sync quirk (A740)
       c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
+      # Additional 3 safest upstream NIR correctness cherry-picks
+      8b4443e756 # nir/opt_preamble fix
+      5c8e91c069 # nir/opt_preamble fix
+      895b9ed8a5 # nir: require nnan and nsz for dot-product zero removal
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
@@ -700,8 +857,65 @@ s_devs = s_devs[:m.start(1)] + body + s_devs[m.end(1):]
 compile(s_devs, str(p_devs), "exec")
 p_devs.write_text(s_devs, encoding="utf-8")
 print("Patched (A7xx gen1): disabled has_early_preamble & has_scalar_predicates")
+
+# 3) Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion)
+p_tph = Path("src/freedreno/vulkan/tu_pipeline.h")
+s_tph = p_tph.read_text(encoding="utf-8")
+if "struct tu_serialized_nir" not in s_tph:
+    m_ns = re.search(
+        r"struct tu_nir_shaders\n\{\n"
+        r"   struct vk_pipeline_cache_object base;\n\n"
+        r"   /\* This is optional, and is only filled out when a library pipeline is\n"
+        r"    \* compiled with RETAIN_LINK_TIME_OPTIMIZATION_INFO\.\n"
+        r"    \*/\n"
+        r"   nir_shader \*nir\[(\w+)\];\n\};",
+        s_tph,
+    )
+    m_lib = re.search(r"(   struct \{\n)      nir_shader \*nir;(\n      struct tu_shader_key key;\n)", s_tph)
+    assert m_ns and m_lib, "tu_pipeline.h anchor missing for serialized retained NIR"
+    s_tph = s_tph[:m_ns.start()] + (
+        "struct tu_serialized_nir\n{\n   void *data;\n   size_t size;\n};\n\n"
+        "struct tu_nir_shaders\n{\n"
+        "   struct vk_pipeline_cache_object base;\n\n"
+        "   /* This is optional, and is only filled out when a library pipeline is\n"
+        "    * compiled with RETAIN_LINK_TIME_OPTIMIZATION_INFO.\n    */\n"
+        f"   struct tu_serialized_nir nir[{m_ns.group(1)}];\n}};"
+    ) + s_tph[m_ns.end():]
+    s_tph = re.sub(r"(   struct \{\n)      nir_shader \*nir;(\n      struct tu_shader_key key;\n)",
+                   r"\1      struct tu_serialized_nir nir;\2", s_tph, count=1)
+    p_tph.write_text(s_tph, encoding="utf-8")
+
+    p_tpc = Path("src/freedreno/vulkan/tu_pipeline.cc")
+    s_tpc = p_tpc.read_text(encoding="utf-8")
+    repls = [
+        ("   for (unsigned i = 0; i < ARRAY_SIZE(shaders->nir); i++)\n      ralloc_free(shaders->nir[i]);",
+         "   for (unsigned i = 0; i < ARRAY_SIZE(shaders->nir); i++)\n      free(shaders->nir[i].data);"),
+        ("      if (shaders->nir[i]) {\n         blob_write_uint8(blob, 1);\n         nir_serialize(blob, shaders->nir[i], true);",
+         "      if (shaders->nir[i].data) {\n         blob_write_uint8(blob, 1);\n         blob_write_uint64(blob, shaders->nir[i].size);\n         blob_write_bytes(blob, shaders->nir[i].data, shaders->nir[i].size);"),
+        ("      if (blob_read_uint8(blob)) {\n         shaders->nir[i] =\n            nir_deserialize(NULL, ir3_get_compiler_options(dev->compiler), blob);\n      }",
+         "      if (blob_read_uint8(blob)) {\n         size_t size = blob_read_uint64(blob);\n         const void *data = blob_read_bytes(blob, size);\n         if (blob->overrun || !(shaders->nir[i].data = malloc(size))) {\n            tu_nir_shaders_destroy(&dev->vk, &shaders->base);\n            return NULL;\n         }\n         memcpy(shaders->nir[i].data, data, size);\n         shaders->nir[i].size = size;\n      }"),
+        ("static struct tu_nir_shaders *\ntu_nir_cache_lookup(",
+         "static bool\ntu_serialize_nir(nir_shader *nir, struct tu_serialized_nir *out)\n{\n   struct blob blob;\n   blob_init(&blob);\n   nir_serialize(&blob, nir, true);\n   if (blob.out_of_memory) {\n      blob_finish(&blob);\n      return false;\n   }\n   blob_finish_get_buffer(&blob, &out->data, &out->size);\n   return true;\n}\n\nstatic nir_shader *\ntu_deserialize_nir(void *mem_ctx, struct tu_device *dev,\n                   const struct tu_serialized_nir *serialized)\n{\n   struct blob_reader reader;\n   blob_reader_init(&reader, serialized->data, serialized->size);\n   return nir_deserialize(mem_ctx, ir3_get_compiler_options(dev->compiler),\n                          &reader);\n}\n\nstatic struct tu_nir_shaders *\ntu_nir_cache_lookup("),
+        ("   nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };",
+         "   nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };\n   struct tu_serialized_nir retained_nir[ARRAY_SIZE(nir)] = {};"),
+        ("            if (library->shaders[j].nir) {\n               assert(!nir[j]);\n               nir[j] = nir_shader_clone(builder->mem_ctx,\n                     library->shaders[j].nir);",
+         "            if (library->shaders[j].nir.data) {\n               assert(!nir[j]);\n               nir[j] = tu_deserialize_nir(builder->mem_ctx, builder->device,\n                                           &library->shaders[j].nir);\n               if (!nir[j])\n                  return VK_ERROR_OUT_OF_HOST_MEMORY;"),
+        ("         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = static_cast<mesa_shader_stage>(stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            nir_shaders->nir[stage] = post_link_nir[stage];\n         }",
+         "         bool serialized = nir_shaders;\n         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = static_cast<mesa_shader_stage>(stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            if (serialized)\n               serialized = tu_serialize_nir(post_link_nir[stage],\n                                             &nir_shaders->nir[stage]);\n            ralloc_free(post_link_nir[stage]);\n            post_link_nir[stage] = NULL;\n         }\n\n         if (!serialized) {\n            result = VK_ERROR_OUT_OF_HOST_MEMORY;\n            goto fail;\n         }"),
+        ("         if (nir_shaders->nir[stage]) {\n            post_link_nir[stage] = nir_shaders->nir[stage];\n         }",
+         "         if (nir_shaders->nir[stage].data) {\n            retained_nir[stage] = nir_shaders->nir[stage];\n         }"),
+        ("         if (!post_link_nir[stage] && library->shaders[stage].nir) {\n            post_link_nir[stage] = library->shaders[stage].nir;",
+         "         if (!retained_nir[stage].data && library->shaders[stage].nir.data) {\n            retained_nir[stage] = library->shaders[stage].nir;"),
+        ("         library->shaders[stage].nir = post_link_nir[stage];",
+         "         library->shaders[stage].nir = retained_nir[stage];"),
+    ]
+    for a, b in repls:
+        assert s_tpc.count(a) == 1, f"tu_pipeline.cc anchor missing: {a[:60]}"
+        s_tpc = s_tpc.replace(a, b, 1)
+    p_tpc.write_text(s_tpc, encoding="utf-8")
+    print("Patched (A6xx/A7xx): Droid-Deck tu/0002 serialized retained NIR")
 PY
-    CHERRY_NOTE=" +60 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +64 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
