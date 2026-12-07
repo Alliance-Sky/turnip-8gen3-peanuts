@@ -658,8 +658,9 @@ else
 
     # Audited A6xx/A7xx perf & stability fixes (Mesa MR 46926 / Banners-Turnip / StevenMXZ / WinNative):
     # 1) Mesa MR 46926: narrow A630/A650 D32S8 LATE_Z workaround to stencil_test_enable (recovers A6xx perf)
-    # 2) Android FD740: enable_tp_ubwc_flag_hint=true (prevents UBWC UI/texture glitches on 8 Gen 2 / A740)
-    # 3) A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
+    # 2) A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
+    # Note: Do NOT hardcode enable_tp_ubwc_flag_hint on FD740 — Peanuts Native's vka_driver.c auto-sets
+    # FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0> to match the device's system driver (v7xx=1, v6xx=0).
     python3 - <<'PY'
 import re
 from pathlib import Path
@@ -683,28 +684,7 @@ assert s_cmd.count(old_z) == 1, "MR 46926 anchor not found in tu_cmd_buffer.cc"
 p_cmd.write_text(s_cmd.replace(old_z, new_z, 1), encoding="utf-8")
 print("Patched (A6xx): Mesa MR 46926 D32S8 LATE_Z narrowing")
 
-# 2) Android FD740 UBWC flag hint
-p_tu = Path("src/freedreno/vulkan/tu_device.cc")
-s_tu = p_tu.read_text(encoding="utf-8")
-old_ubwc = (
-    "      device->dev_info = info;\n"
-    "      device->info = &device->dev_info;\n"
-)
-new_ubwc = (
-    "      device->dev_info = info;\n"
-    "      device->info = &device->dev_info;\n"
-    "\n"
-    "#if DETECT_OS_ANDROID\n"
-    "      /* FD740v3 already enables the hint in the Mesa device table. */\n"
-    "      if (strcmp(fd_name, \"FD740\") == 0)\n"
-    "         device->dev_info.props.enable_tp_ubwc_flag_hint = true;\n"
-    "#endif\n"
-)
-assert s_tu.count(old_ubwc) == 1, "FD740 UBWC hint anchor not found in tu_device.cc"
-p_tu.write_text(s_tu.replace(old_ubwc, new_ubwc, 1), encoding="utf-8")
-print("Patched (A740): Android FD740 enable_tp_ubwc_flag_hint")
-
-# 3) A7xx gen1 (A720/A725/A730) quirks
+# 2) A7xx gen1 (A720/A725/A730) quirks
 p_devs = Path("src/freedreno/common/freedreno_devices.py")
 s_devs = p_devs.read_text(encoding="utf-8")
 m = re.search(r"^a7xx_gen1 = GPUProps\(\n((?:[ \t]+.*\n|\n)*?)^[ \t]*\)", s_devs, re.M)
@@ -721,7 +701,7 @@ compile(s_devs, str(p_devs), "exec")
 p_devs.write_text(s_devs, encoding="utf-8")
 print("Patched (A7xx gen1): disabled has_early_preamble & has_scalar_predicates")
 PY
-    CHERRY_NOTE=" +61 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +60 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
