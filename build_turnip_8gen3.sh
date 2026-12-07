@@ -146,6 +146,10 @@ if [ "${VARIANT}" = "gen8" ]; then
       6d98187b1  # tu: Skip zero sized inline uniform blocks
       78fd465ce  # tu: Clear unused SP_xS_BASEs
       73334330d  # ir3: do not force the doubled threadsize for a variable workgroup size
+      # Additional 3 audited upstream stability/correctness cherry-picks
+      93cf589e45 # ir3/ra: Fix spillall without merged regs
+      3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
+      25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
@@ -157,6 +161,8 @@ if [ "${VARIANT}" = "gen8" ]; then
     git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
     echo "Applying scoped (Gen8) 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
     git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
+    echo "Applying scoped (Gen8) cd30db68fc (util/u_idalloc: keep sparse allocations inside their segment)..."
+    git diff cd30db68fc^ cd30db68fc -- src/util/u_idalloc.c | git apply
 
     # Audited Gen8 community stability fixes (Banners-Turnip / StevenMXZ / WinNative):
     # 1) Keep a8xx_base supports_double_threadsize=False (fixes 660/660 A830 subgroup compute fails)
@@ -728,7 +734,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +74 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +78 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -799,6 +805,10 @@ else
       6259aefc   # ir3: use the fp32 udiv correction path
       c6032750   # ir3/a7xx: Add and handle QCTDD11168486_ep_ldc_k_sync quirk (A740)
       c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
+      # Additional 3 audited upstream stability/correctness cherry-picks
+      93cf589e45 # ir3/ra: Fix spillall without merged regs
+      3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
+      25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
       # Additional 3 safest upstream NIR correctness cherry-picks
       8b4443e756 # nir/opt_preamble fix
       5c8e91c069 # nir/opt_preamble fix
@@ -812,6 +822,8 @@ else
     git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
     echo "Applying scoped 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
     git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
+    echo "Applying scoped cd30db68fc (util/u_idalloc: keep sparse allocations inside their segment)..."
+    git diff cd30db68fc^ cd30db68fc -- src/util/u_idalloc.c | git apply
 
     # Audited A6xx/A7xx perf & stability fixes (Mesa MR 46926 / Banners-Turnip / StevenMXZ / WinNative):
     # 1) Mesa MR 46926: narrow A630/A650 D32S8 LATE_Z workaround to stencil_test_enable (recovers A6xx perf)
@@ -915,7 +927,7 @@ if "struct tu_serialized_nir" not in s_tph:
     p_tpc.write_text(s_tpc, encoding="utf-8")
     print("Patched (A6xx/A7xx): Droid-Deck tu/0002 serialized retained NIR")
 PY
-    CHERRY_NOTE=" +64 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +68 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
