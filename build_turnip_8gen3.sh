@@ -6,6 +6,8 @@ GEN8_REPO="${GEN8_REPO:-https://github.com/whitebelyash/mesa-unified.git}"
 GEN8_BRANCH="${GEN8_BRANCH:-turnip/gen8}"
 NDK_VER="${NDK_VER:-android-ndk-r29}"
 VARIANT="${VARIANT:-standard}" # standard (Adreno 6xx/7xx) | gen8 (Adreno 810/812/825/829/830/840 via whitebelyash/mesa-unified turnip/gen8)
+PGO_MODE="${PGO_MODE:-none}"   # none | generate (instrumented training build) | use (PGO-optimized build)
+PGO_PROFILE="${PGO_PROFILE:-}" # path to .profdata or .profdata.zst when PGO_MODE=use
 WORKDIR="${WORKDIR:-$(pwd)/turnip_workdir}"
 MESA_REPO="https://gitlab.freedesktop.org/mesa/mesa.git"
 NDK_BIN="${WORKDIR}/${NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -24,6 +26,10 @@ else
   ARCH_DESC="ARMv8.2-A+fp16+dotprod, tune=cortex-x4"
   PKG_PREFIX="Turnip-Peanuts-A6xx-A7xx"
   SRC_DIR="${WORKDIR}/mesa"
+fi
+
+if [ "${PGO_MODE}" = "generate" ]; then
+  PKG_PREFIX="${PKG_PREFIX}-PGO-Generate"
 fi
 
 mkdir -p "${WORKDIR}"
@@ -1494,6 +1500,36 @@ sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/
 
 # 5. Toolchain & Peanuts Native tuned flags
 #    Strict IEEE FP preserved (no -ffast-math) for Peanuts Native shader/depth accuracy.
+PGO_C_FLAGS=""
+PGO_L_FLAGS=""
+LTO_C_FLAG="'-flto=full', "
+LTO_L_ARGS="'-flto=full', '-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed'"
+PGO_DESC=""
+if [ "${PGO_MODE}" = "generate" ]; then
+  PGO_C_FLAGS="'-fprofile-generate', '-mllvm', '-vp-counters-per-site=8', "
+  PGO_L_FLAGS="'-fprofile-generate', "
+  LTO_C_FLAG=""
+  LTO_L_ARGS="'-Wl,-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed'"
+  PGO_DESC=", PGO-Generate"
+elif [ "${PGO_MODE}" = "use" ]; then
+  if [ -z "${PGO_PROFILE}" ] || [ ! -f "${PGO_PROFILE}" ]; then
+    echo "ERROR: PGO_MODE=use requires an existing PGO_PROFILE (.profdata or .profdata.zst)"
+    exit 1
+  fi
+  PROF_PATH="${PGO_PROFILE}"
+  if [[ "${PROF_PATH}" == *.zst ]]; then
+    PROF_PATH="${WORKDIR}/pgo-${VARIANT}.profdata"
+    zstd -d -f -q "${PGO_PROFILE}" -o "${PROF_PATH}"
+  else
+    PROF_PATH="$(realpath "${PROF_PATH}")"
+  fi
+  PGO_C_FLAGS="'-fprofile-use=${PROF_PATH}', '-Wno-profile-instr-unprofiled', '-Wno-profile-instr-out-of-date', "
+  PGO_DESC=", PGO"
+elif [ "${PGO_MODE}" != "none" ]; then
+  echo "ERROR: Unknown PGO_MODE=${PGO_MODE} (expected: none | generate | use)"
+  exit 1
+fi
+
 cat <<CROSS > android-aarch64.txt
 [binaries]
 ar = '${NDK_BIN}/llvm-ar'
@@ -1505,10 +1541,10 @@ strip = '${NDK_BIN}/llvm-strip'
 pkg-config = ['env', 'PKG_CONFIG_LIBDIR=${NDK_BIN}/pkg-config', '/usr/bin/pkg-config']
 
 [built-in options]
-c_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-fno-math-errno', '-fno-trapping-math', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
-cpp_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-fno-math-errno', '-fno-trapping-math', '-fno-rtti', '-fvisibility-inlines-hidden', '-ffunction-sections', '-fdata-sections', '-flto=full', '-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
-c_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed']
-cpp_link_args = ['-flto=full', '-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed']
+c_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-fno-math-errno', '-fno-trapping-math', '-ffunction-sections', '-fdata-sections', ${LTO_C_FLAG}${PGO_C_FLAGS}'-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+cpp_args = ['-D__ANDROID__', '-O3', '-march=${TARGET_MARCH}', '-mtune=${TARGET_MTUNE}', '-fno-plt', '-fno-semantic-interposition', '-fomit-frame-pointer', '-fno-math-errno', '-fno-trapping-math', '-fno-rtti', '-fvisibility-inlines-hidden', '-ffunction-sections', '-fdata-sections', ${LTO_C_FLAG}${PGO_C_FLAGS}'-Wno-error', '-Wno-deprecated-declarations', '-Wno-incompatible-pointer-types-discards-qualifiers', '-Wno-incompatible-pointer-types']
+c_link_args = [${PGO_L_FLAGS}${LTO_L_ARGS}]
+cpp_link_args = [${PGO_L_FLAGS}${LTO_L_ARGS}]
 
 [host_machine]
 system = 'android'
@@ -1599,7 +1635,7 @@ cat <<META > "${OUT_STAGE}/meta.json"
 {
   "schemaVersion": 1,
   "name": "${PKG_PREFIX}-${GITHASH}",
-  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Peanuts Native tuned (${ARCH_DESC}, O3, FullLTO, KGSL-only, ndebug).${CHERRY_NOTE}",
+  "description": "Mesa ${MESA_VER} (${GITHASH_FULL}). Peanuts Native tuned (${ARCH_DESC}, O3, FullLTO${PGO_DESC}, KGSL-only, ndebug).${CHERRY_NOTE}",
   "author": "Alliance-Sky",
   "packageVersion": "1",
   "vendor": "Mesa",

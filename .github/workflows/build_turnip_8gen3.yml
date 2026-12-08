@@ -7,6 +7,24 @@ on:
         description: "Mesa commit/tag/branch for Adreno 6xx/7xx (default: 2648b2059f = Turnip 27.0.0-R2)"
         required: true
         default: "2648b2059f"
+      pgo_mode:
+        description: "PGO mode (generate = artifact only, no GitHub Release; use = build with pgo/*.profdata[.zst])"
+        type: choice
+        required: true
+        default: "none"
+        options:
+          - "none"
+          - "generate"
+          - "use"
+      variant:
+        description: "Which GPU variant(s) to build"
+        type: choice
+        required: true
+        default: "both"
+        options:
+          - "both"
+          - "standard"
+          - "gen8"
 
 permissions:
   contents: write
@@ -27,7 +45,7 @@ jobs:
           sudo apt-get update || { sleep 15; sudo apt-get update; }
           sudo apt-get install -y \
             clang lld llvm ccache ninja-build patchelf unzip flex bison git \
-            perl python3-pip glslang-tools curl zip patch pkg-config
+            perl python3-pip glslang-tools curl zip zstd patch pkg-config
           pip3 install --break-system-packages meson mako pyyaml
 
       - name: Cache Android NDK
@@ -48,19 +66,37 @@ jobs:
       - name: Build Turnip (Adreno 6xx/7xx + Gen 8)
         env:
           MESA_REF: ${{ github.event.inputs.mesa_ref }}
+          PGO_MODE: ${{ inputs.pgo_mode }}
+          BUILD_VARIANT: ${{ inputs.variant }}
         run: |
           chmod +x build_turnip_8gen3.sh
-          VARIANT=standard ./build_turnip_8gen3.sh
-          VARIANT=gen8 ./build_turnip_8gen3.sh
+          pick_pgo() {
+            local base="$1"
+            for f in "pgo/${base}.profdata.zst" "pgo/${base}.profdata"; do
+              [ -f "$f" ] && { echo "$f"; return 0; }
+            done
+            echo ""
+          }
+          if [ "${BUILD_VARIANT}" = "both" ] || [ "${BUILD_VARIANT}" = "standard" ]; then
+            PGO_FILE=""
+            if [ "${PGO_MODE}" = "use" ]; then PGO_FILE="$(pick_pgo turnip-a6xx-a7xx)"; fi
+            VARIANT=standard PGO_MODE="${PGO_MODE}" PGO_PROFILE="${PGO_FILE}" ./build_turnip_8gen3.sh
+          fi
+          if [ "${BUILD_VARIANT}" = "both" ] || [ "${BUILD_VARIANT}" = "gen8" ]; then
+            PGO_FILE=""
+            if [ "${PGO_MODE}" = "use" ]; then PGO_FILE="$(pick_pgo turnip-gen8)"; fi
+            VARIANT=gen8 PGO_MODE="${PGO_MODE}" PGO_PROFILE="${PGO_FILE}" ./build_turnip_8gen3.sh
+          fi
           ccache -s || true
 
       - name: Upload Adrenotools ZIP artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: turnip-peanuts
+          name: ${{ inputs.pgo_mode == 'generate' && 'turnip-peanuts-pgo-generate' || 'turnip-peanuts' }}
           path: turnip_workdir/Turnip-Peanuts-*.zip
 
       - name: Create GitHub Release
+        if: ${{ inputs.pgo_mode != 'generate' && inputs.variant == 'both' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
