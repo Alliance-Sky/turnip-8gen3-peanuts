@@ -1511,6 +1511,31 @@ if [ "${PGO_MODE}" = "generate" ]; then
   LTO_C_FLAG=""
   LTO_L_ARGS="'-Wl,-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed'"
   PGO_DESC=", PGO-Generate"
+  # Peanuts Native terminates its :game process via Process.killProcess() (SIGKILL) / _exit(),
+  # bypassing atexit(). Inject a lightweight 15s periodic __llvm_profile_write_file() flusher
+  # so .profraw is written reliably to LLVM_PROFILE_FILE during gameplay.
+  cat <<'PGO_FLUSH' >> src/freedreno/vulkan/tu_knl_kgsl.cc
+
+#include <pthread.h>
+#include <stdlib.h>
+#include <unistd.h>
+extern "C" int __llvm_profile_write_file(void);
+static void *tu_pgo_flush_thread(void *arg) {
+   (void)arg;
+   for (;;) {
+      sleep(15);
+      if (getenv("LLVM_PROFILE_FILE"))
+         __llvm_profile_write_file();
+   }
+   return NULL;
+}
+__attribute__((constructor)) static void tu_pgo_flush_init(void) {
+   pthread_t tid;
+   if (pthread_create(&tid, NULL, tu_pgo_flush_thread, NULL) == 0)
+      pthread_detach(tid);
+}
+PGO_FLUSH
+  echo "Injected 15s periodic PGO flusher into tu_knl_kgsl.cc (SIGKILL-safe)"
 elif [ "${PGO_MODE}" = "use" ]; then
   if [ -z "${PGO_PROFILE}" ] || [ ! -f "${PGO_PROFILE}" ]; then
     echo "ERROR: PGO_MODE=use requires an existing PGO_PROFILE (.profdata or .profdata.zst)"
