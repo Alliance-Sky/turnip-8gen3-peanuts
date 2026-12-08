@@ -5,17 +5,17 @@ Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanu
 ## Release Variants
 - **`Turnip-Peanuts-A6xx-A7xx-*.zip` (Adreno 6xx / 7xx ONLY):**
   - **GPUs:** Snapdragon 8 Gen 3 (750), 8s Gen 3 (735), 8 Gen 2 / G3x Gen 2 (740/A32), 8 Gen 1 / 8+ Gen 1 (730), 7+ Gen 2/3 (725/732), 7 Gen 4 / Q7790 (722), 7 Gen 3 (720), 6 Gen 1 / 7s Gen 2 / 6 Gen 3 (710), 865/870/888 (650/660)
-  - **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 69 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
+  - **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 70 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
   - **Flags:** `-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=31` / `minApi: 31`)
 - **`Turnip-Peanuts-A8xx-Gen8-*.zip` (Adreno 8xx / Gen 8):**
   - **GPUs:** Snapdragon 8 Elite (Adreno 830), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 / 7s Gen 4 / 6 Gen 4 (810/812), Adreno 829
-  - **Base:** [`whitebelyash/mesa-unified`](https://github.com/whitebelyash/mesa-unified) (`turnip/gen8`, the Gen 8 stack behind Turnip Gen8 V39) + 82 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
+  - **Base:** [`whitebelyash/mesa-unified`](https://github.com/whitebelyash/mesa-unified) (`turnip/gen8`, the Gen 8 stack behind Turnip Gen8 V39) + 84 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
   - **Flags:** `-O3 -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=34` / `minApi: 34`, no SVE/SVE2)
 
 ## Peanuts Native Tunings (Both Variants)
 - **GPU clock floor fix:** Adds `KGSL_CONTEXT_PWR_CONSTRAINT` (with fallback) in `kgsl_submitqueue_new()` so Peanuts Native's `DM_VK_GPU_FLOOR` (`KGSL_PROP_PWR_CONSTRAINT`) raises GPU clocks natively without root
 - **Adreno 740 UBWC auto-hint compatibility:** Packaged as `vulkan.ad0xxx.so` (matching `DT_SONAME`) so Peanuts Native's `vka_driver.c` automatically sets `FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0>` to match the device's system driver
-- **Vulkan-only KGSL Meson strip:** `-Dbuildtype=release -Db_ndebug=true -Dstrip=true -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl`, with GL/GLES/EGL/GLX/GBM/LLVM/Perfetto/gpuvis/libunwind/valgrind/tests disabled; strict IEEE FP preserved
+- **Vulkan-only KGSL Meson strip:** `-Dbuildtype=release -Db_ndebug=true -Dstrip=true -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl`, with GL/GLES/EGL/GLX/GBM/LLVM/Perfetto/gpuvis/xmlconfig/libunwind/valgrind/tests disabled; strict IEEE FP preserved
 - **Verification & Packaging:** Checks `HMI` (Android Vulkan HAL) export, `DT_NEEDED` deps, and `meta.json` before creating flat Adrenotools ZIPs
 
 ## Usage

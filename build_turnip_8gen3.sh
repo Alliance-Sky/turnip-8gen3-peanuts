@@ -571,6 +571,64 @@ new_at = "         gmem_bandwidth = (gmem_bandwidth * 10 + total_draw_call_bandw
 assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
+
+# Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion on GPL)
+import re
+p_tph = Path("src/freedreno/vulkan/tu_pipeline.h")
+s_tph = p_tph.read_text(encoding="utf-8")
+if "struct tu_serialized_nir" not in s_tph:
+    m_ns = re.search(
+        r"struct tu_nir_shaders\n\{\n"
+        r"   struct vk_pipeline_cache_object base;\n\n"
+        r"   /\* This is optional, and is only filled out when a library pipeline is\n"
+        r"    \* compiled with RETAIN_LINK_TIME_OPTIMIZATION_INFO\.\n"
+        r"    \*/\n"
+        r"   nir_shader \*nir\[(\w+)\];\n\};",
+        s_tph,
+    )
+    m_lib = re.search(r"(   struct \{\n)      nir_shader \*nir;(\n      struct tu_shader_key key;\n)", s_tph)
+    assert m_ns and m_lib, "tu_pipeline.h anchor missing for serialized retained NIR (Gen8)"
+    s_tph = s_tph[:m_ns.start()] + (
+        "struct tu_serialized_nir\n{\n   void *data;\n   size_t size;\n};\n\n"
+        "struct tu_nir_shaders\n{\n"
+        "   struct vk_pipeline_cache_object base;\n\n"
+        "   /* This is optional, and is only filled out when a library pipeline is\n"
+        "    * compiled with RETAIN_LINK_TIME_OPTIMIZATION_INFO.\n    */\n"
+        f"   struct tu_serialized_nir nir[{m_ns.group(1)}];\n}};"
+    ) + s_tph[m_ns.end():]
+    s_tph = re.sub(r"(   struct \{\n)      nir_shader \*nir;(\n      struct tu_shader_key key;\n)",
+                   r"\1      struct tu_serialized_nir nir;\2", s_tph, count=1)
+    p_tph.write_text(s_tph, encoding="utf-8")
+
+    p_tpc = Path("src/freedreno/vulkan/tu_pipeline.cc")
+    s_tpc = p_tpc.read_text(encoding="utf-8")
+    repls = [
+        ("   for (unsigned i = 0; i < ARRAY_SIZE(shaders->nir); i++)\n      ralloc_free(shaders->nir[i]);",
+         "   for (unsigned i = 0; i < ARRAY_SIZE(shaders->nir); i++)\n      free(shaders->nir[i].data);"),
+        ("      if (shaders->nir[i]) {\n         blob_write_uint8(blob, 1);\n         nir_serialize(blob, shaders->nir[i], true);",
+         "      if (shaders->nir[i].data) {\n         blob_write_uint8(blob, 1);\n         blob_write_uint64(blob, shaders->nir[i].size);\n         blob_write_bytes(blob, shaders->nir[i].data, shaders->nir[i].size);"),
+        ("      if (blob_read_uint8(blob)) {\n         shaders->nir[i] =\n            nir_deserialize(NULL, ir3_get_compiler_options(dev->compiler), blob);\n      }",
+         "      if (blob_read_uint8(blob)) {\n         size_t size = blob_read_uint64(blob);\n         const void *data = blob_read_bytes(blob, size);\n         if (blob->overrun || !(shaders->nir[i].data = malloc(size))) {\n            tu_nir_shaders_destroy(&dev->vk, &shaders->base);\n            return NULL;\n         }\n         memcpy(shaders->nir[i].data, data, size);\n         shaders->nir[i].size = size;\n      }"),
+        ("static struct tu_nir_shaders *\ntu_nir_cache_lookup(",
+         "static bool\ntu_serialize_nir(nir_shader *nir, struct tu_serialized_nir *out)\n{\n   struct blob blob;\n   blob_init(&blob);\n   nir_serialize(&blob, nir, true);\n   if (blob.out_of_memory) {\n      blob_finish(&blob);\n      return false;\n   }\n   blob_finish_get_buffer(&blob, &out->data, &out->size);\n   return true;\n}\n\nstatic nir_shader *\ntu_deserialize_nir(void *mem_ctx, struct tu_device *dev,\n                   const struct tu_serialized_nir *serialized)\n{\n   struct blob_reader reader;\n   blob_reader_init(&reader, serialized->data, serialized->size);\n   return nir_deserialize(mem_ctx, ir3_get_compiler_options(dev->compiler),\n                          &reader);\n}\n\nstatic struct tu_nir_shaders *\ntu_nir_cache_lookup("),
+        ("   nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };",
+         "   nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };\n   struct tu_serialized_nir retained_nir[ARRAY_SIZE(nir)] = {};"),
+        ("            if (library->shaders[j].nir) {\n               assert(!nir[j]);\n               nir[j] = nir_shader_clone(builder->mem_ctx,\n                     library->shaders[j].nir);",
+         "            if (library->shaders[j].nir.data) {\n               assert(!nir[j]);\n               nir[j] = tu_deserialize_nir(builder->mem_ctx, builder->device,\n                                           &library->shaders[j].nir);\n               if (!nir[j])\n                  return VK_ERROR_OUT_OF_HOST_MEMORY;"),
+        ("         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = (mesa_shader_stage) (stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            nir_shaders->nir[stage] = post_link_nir[stage];\n         }",
+         "         bool serialized = nir_shaders;\n         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = (mesa_shader_stage) (stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            if (serialized)\n               serialized = tu_serialize_nir(post_link_nir[stage],\n                                             &nir_shaders->nir[stage]);\n            ralloc_free(post_link_nir[stage]);\n            post_link_nir[stage] = NULL;\n         }\n\n         if (!serialized) {\n            result = VK_ERROR_OUT_OF_HOST_MEMORY;\n            goto fail;\n         }"),
+        ("         if (nir_shaders->nir[stage]) {\n            post_link_nir[stage] = nir_shaders->nir[stage];\n         }",
+         "         if (nir_shaders->nir[stage].data) {\n            retained_nir[stage] = nir_shaders->nir[stage];\n         }"),
+        ("         if (!post_link_nir[stage] && library->shaders[stage].nir) {\n            post_link_nir[stage] = library->shaders[stage].nir;",
+         "         if (!retained_nir[stage].data && library->shaders[stage].nir.data) {\n            retained_nir[stage] = library->shaders[stage].nir;"),
+        ("         library->shaders[stage].nir = post_link_nir[stage];",
+         "         library->shaders[stage].nir = retained_nir[stage];"),
+    ]
+    for a, b in repls:
+        assert s_tpc.count(a) == 1, f"tu_pipeline.cc anchor missing (Gen8): {a[:60]}"
+        s_tpc = s_tpc.replace(a, b, 1)
+    p_tpc.write_text(s_tpc, encoding="utf-8")
+    print("Patched (Gen8): Droid-Deck tu/0002 serialized retained NIR")
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -929,7 +987,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +82 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +84 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -1367,7 +1425,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +69 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
@@ -1407,6 +1465,26 @@ new = """   struct kgsl_drawctxt_create req = {
 assert old in src, "Failed to locate kgsl_submitqueue_new flags in tu_knl_kgsl.cc"
 p.write_text(src.replace(old, new, 1), encoding="utf-8")
 print("Patched kgsl_submitqueue_new with KGSL_CONTEXT_PWR_CONSTRAINT (+ fallback)")
+
+# 3d. Safe u_gralloc UBWC detection for newer Android/Qualcomm grallocs (whitebelyash/Vauzi-17):
+#     Newer Qualcomm gralloc versions omit the 'gmsm' magic; read the UBWC bit whenever numInts >= 2.
+import re
+p_ug = Path("src/util/u_gralloc/u_gralloc_fallback.c")
+s_ug = p_ug.read_text(encoding="utf-8")
+m_ug = re.search(r"#ifdef HAS_FREEDRENO\n.*?#endif", s_ug, re.S)
+assert m_ug, "HAS_FREEDRENO block not found in u_gralloc_fallback.c"
+new_ug = """#ifdef HAS_FREEDRENO
+   /* Newer Qualcomm gralloc versions omit the 'gmsm' magic; read the UBWC
+    * flag whenever the handle carries the extra ints (keeps numInts >= 2 guard).
+    */
+   if (hnd->handle->numInts >= 2) {
+      /* This UBWC flag was introduced in a5xx. */
+      bool ubwc = hnd->handle->data[hnd->handle->numFds + 1] & 0x08000000;
+      out->modifier = ubwc ? DRM_FORMAT_MOD_QCOM_COMPRESSED : DRM_FORMAT_MOD_LINEAR;
+   }
+#endif"""
+p_ug.write_text(s_ug[:m_ug.start()] + new_ug + s_ug[m_ug.end():], encoding="utf-8")
+print("Patched u_gralloc_fallback.c: always-on UBWC detection with numInts >= 2 guard")
 PY
 
 # 4. NDK r29 compatibility fixes
@@ -1484,6 +1562,7 @@ meson setup build-android-aarch64 \
   -Dllvm=disabled \
   -Dperfetto=false \
   -Dgpuvis=false \
+  -Dxmlconfig=disabled \
   -Dvalgrind=disabled \
   -Dlibunwind=disabled \
   -Dbuild-tests=false
