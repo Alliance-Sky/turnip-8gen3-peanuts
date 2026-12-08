@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install dependencies
         run: |
@@ -68,28 +70,64 @@ jobs:
           GEN8_HASH="$(git -C turnip_workdir/mesa-gen8 rev-parse --short=10 HEAD)"
           TAG="turnip-peanuts-${GITHASH}-r${{ github.run_number }}"
 
+          git fetch --tags --force 2>/dev/null || true
+          PREV_TAG="$(git tag --sort=-creatordate | head -1 || true)"
+
           export STD_ZIP_NAME="$(basename "${STD_ZIP}")"
           export GEN8_ZIP_NAME="$(basename "${GEN8_ZIP}")"
-          export GITHASH GEN8_HASH
-          python3 -c '
-          import os, pathlib, textwrap
-          notes = f"""## Which Driver to Download
+          export GITHASH GEN8_HASH TAG PREV_TAG
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
 
-          | Driver ZIP | Supported GPUs / Snapdragons | Android | Base & Patches |
-          |---|---|---|---|
-          | **`{os.environ["STD_ZIP_NAME"]}`** | **Adreno 6xx & 7xx** — SD 865 / 870 / 888 (650/660), 7 Gen 3 (720), 7+ Gen 2/3 (725/732), 8 Gen 1 / 8+ Gen 1 (730), 8s Gen 3 (735), 8 Gen 2 (740), 8 Gen 3 (750) | Android 12+ (API 31) | Mesa `{os.environ["GITHASH"]}` + **70** audited `tu`/`ir3`/`nir` patches |
-          | **`{os.environ["GEN8_ZIP_NAME"]}`** | **Adreno 8xx (Gen 8)** — SD 6 Gen 4 & 7s Gen 3/4 (810), 8s Gen 4 (825), 8 Elite (830), 8 Elite Gen 5 (840), Adreno 829 | Android 14+ (API 34) | `whitebelyash/mesa-unified` `turnip/gen8` `{os.environ["GEN8_HASH"]}` + **82** audited `tu`/`kgsl`/`a8xx`/`ir3` patches |
+          prev_tag = os.environ.get("PREV_TAG", "").strip()
+          tag = os.environ["TAG"]
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          githash = os.environ["GITHASH"]
+          gen8_hash = os.environ["GEN8_HASH"]
 
-          ## Peanuts Native Tunings (Both Variants)
-          - **GPU clock floor fix:** `KGSL_CONTEXT_PWR_CONSTRAINT` in `kgsl_submitqueue_new()` so `DM_VK_GPU_FLOOR` raises GPU clocks natively without root.
-          - **Compiler & Linker:** NDK r29, `-O3 -fno-plt -flto=full -Wl,-O3,--lto-O3,--icf=safe,--gc-sections,--as-needed`, `-Db_ndebug=true`, KGSL-only, strict IEEE FP preserved.
-          - **Target ISA:** `armv8.2-a+fp16+dotprod` (`cortex-x4` tune) for A6xx/A7xx; `armv8.6-a+fp16+dotprod` (`cortex-x4` tune, no SVE) for Gen 8.
+          def git_lines(args):
+              r = subprocess.run(["git"] + args, capture_output=True, text=True)
+              return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
 
-          ## Install in Peanuts Native
-          **Settings → GPU driver → Install… → Pick a zip…** and select the ZIP matching your GPU.
-          """
-          pathlib.Path("release_notes.md").write_text(textwrap.dedent(notes), encoding="utf-8")
-          '
+          if prev_tag and git_lines(["rev-parse", "--verify", f"{prev_tag}^{{commit}}"]):
+              raw = git_lines(["log", f"{prev_tag}..HEAD", "--no-merges", "--pretty=format:%s (%h)"])
+          else:
+              prev_tag = ""
+              raw = git_lines(["log", "-n", "20", "--no-merges", "--pretty=format:%s (%h)"])
+
+          bullets = []
+          for line in raw:
+              clean = re.sub(r"\s*\[skip ci\]\s*", " ", line, flags=re.I).strip()
+              clean = re.sub(r"\s+\(([0-9a-f]{7,12})\)$", r" (`\1`)", clean)
+              bullets.append(f"- {clean}")
+
+          if not bullets:
+              if prev_tag:
+                  bullets = [f"- Rebuilt with no repository changes since `{prev_tag}` (Mesa `{githash}` / Gen8 `{gen8_hash}`)."]
+              else:
+                  bullets = [f"- Initial release (Mesa `{githash}` / Gen8 `{gen8_hash}`)."]
+
+          changelog = "\n".join(bullets)
+          if prev_tag and repo:
+              changelog += f"\n\n**Full Changelog:** https://github.com/{repo}/compare/{prev_tag}...{tag}"
+
+          notes = (
+              "## Which Driver to Download\n\n"
+              "| Driver ZIP | Supported GPUs / Snapdragons | Android | Base & Patches |\n"
+              "|---|---|---|---|\n"
+              f'| **`{os.environ["STD_ZIP_NAME"]}`** | **Adreno 6xx & 7xx** — SD 865 / 870 / 888 (650/660), 6 Gen 1 / 7s Gen 2 / 6 Gen 3 (710), 7 Gen 3 (720), 7 Gen 4 / Q7790 (722), 7+ Gen 2/3 (725/732), 8 Gen 1 / 8+ Gen 1 (730), 8s Gen 3 (735), 8 Gen 2 / G3x Gen 2 (740/A32), 8 Gen 3 (750) | Android 12+ (API 31) | Mesa `{githash}` + **69** audited `tu`/`ir3`/`nir`/`a722` patches |\n'
+              f'| **`{os.environ["GEN8_ZIP_NAME"]}`** | **Adreno 8xx (Gen 8)** — SD 6 Gen 4 & 7s Gen 3/4 (810), 8s Gen 4 (825), 8 Elite (830), 8 Elite Gen 5 (840), Adreno 829 | Android 14+ (API 34) | `whitebelyash/mesa-unified` `turnip/gen8` `{gen8_hash}` + **82** audited `tu`/`kgsl`/`a8xx`/`ir3` patches |\n\n'
+              "## Peanuts Native Tunings (Both Variants)\n"
+              "- **GPU clock floor fix:** `KGSL_CONTEXT_PWR_CONSTRAINT` in `kgsl_submitqueue_new()` so `DM_VK_GPU_FLOOR` raises GPU clocks natively without root.\n"
+              "- **Adreno 740 UBWC auto-hint:** Packaged as `vulkan.ad0xxx.so` so Peanuts Native's `vka_driver.c` automatically sets `FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0>` to match the device's system driver.\n"
+              "- **Compiler & Linker:** NDK r29, `-O3 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed`, `-Db_ndebug=true`, KGSL-only, strict IEEE FP preserved.\n"
+              "- **Target ISA:** `armv8.2-a+fp16+dotprod` (`cortex-x4` tune) for A6xx/A7xx; `armv8.6-a+fp16+dotprod` (`cortex-x4` tune, no SVE) for Gen 8.\n\n"
+              f"## Changelog\n{changelog}\n\n"
+              "## Install in Peanuts Native\n"
+              "**Settings → GPU driver → Install… → Pick a zip…** and select the ZIP matching your GPU.\n"
+          )
+          pathlib.Path("release_notes.md").write_text(notes, encoding="utf-8")
+          PY
 
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \

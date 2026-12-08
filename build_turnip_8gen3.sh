@@ -1007,7 +1007,6 @@ else
       # Additional safest upstream NIR correctness cherry-pick
       895b9ed8a5 # nir: require nnan and nsz for dot-product zero removal
       7a43431e65 # tu: Enable generic clear on all A7XX
-      35043582a9 # ir3: fuse umad24
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
@@ -1045,6 +1044,117 @@ s_devs = s_devs[:m.start(1)] + body + s_devs[m.end(1):]
 compile(s_devs, str(p_devs), "exec")
 p_devs.write_text(s_devs, encoding="utf-8")
 print("Patched (A7xx gen1): disabled has_early_preamble & has_scalar_predicates")
+
+# 2) Adreno 722 (SD 7 Gen 4 / Dragonwing Q7790 / Retroid Pocket Duo, chip_id 0x43020100):
+#    Replace Mesa's A730-based A722 entry (num_ccu=1) with Vauzi-17/710 hardware-captured
+#    raw_magic_regs and num_ccu=2. (A710 & A720 are already in upstream Mesa >= 4db0b15c.)
+def _find_call_end(text, start):
+    depth, started, quote, esc = 0, False, None, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            continue
+        if ch == "(":
+            depth += 1
+            started = True
+        elif ch == ")":
+            depth -= 1
+            if started and depth == 0:
+                j = i + 1
+                while j < len(text) and text[j] in " \t\r\n":
+                    j += 1
+                return j
+    raise RuntimeError("Could not find end of add_gpus block")
+
+fd722_block = """# BEGIN FD722_CUSTOM
+a722_raw_magic_regs = [
+        [A6XXRegs.REG_A6XX_UCHE_CACHE_WAYS, 0x00000000],
+        [A6XXRegs.REG_A6XX_TPL1_DBG_ECO_CNTL, 0x03000000],
+        [A6XXRegs.REG_A6XX_TPL1_DBG_ECO_CNTL1, 0x00000700],
+        [A6XXRegs.REG_A6XX_SP_CHICKEN_BITS, 0x00000400],
+        [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_1, 0x01400400],
+        [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_2, 0x00000010],
+        [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_3, 0x00000000],
+        [A6XXRegs.REG_A7XX_UCHE_UNKNOWN_0E10, 0x00000000],
+        [A6XXRegs.REG_A7XX_UCHE_UNKNOWN_0E11, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_HLSQ_DBG_ECO_CNTL, 0x00000000],
+        [A6XXRegs.REG_A6XX_SP_DBG_ECO_CNTL, 0x11000000],
+        [A6XXRegs.REG_A6XX_PC_MODE_CNTL, 0x0000003f],
+        [A6XXRegs.REG_A6XX_PC_DBG_ECO_CNTL, 0x20100000],
+        [A6XXRegs.REG_A7XX_PC_UNKNOWN_9E24, 0x01fc7f00],
+        [A6XXRegs.REG_A7XX_VFD_DBG_ECO_CNTL, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_ISDB_CNTL, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_AE6A, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_HLSQ_TIMEOUT_THRESHOLD_DP, 0x00000080],
+        [A6XXRegs.REG_A7XX_SP_HLSQ_DBG_ECO_CNTL_1, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_HLSQ_MODE_CNTL, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB01, 0x00000001],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
+        [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+        [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+        [A6XXRegs.REG_A7XX_RB_UNKNOWN_8E79, 0x00000000],
+        [A6XXRegs.REG_A7XX_RB_LRZ_CNTL2, 0x00000000],
+        [A6XXRegs.REG_A7XX_RB_CCU_DBG_ECO_CNTL, 0x00080000],
+        [A6XXRegs.REG_A6XX_VPC_DBG_ECO_CNTL, 0x02000000],
+        [A6XXRegs.REG_A6XX_UCHE_UNKNOWN_0E12, 0x03200000],
+        [A6XXRegs.REG_A6XX_RB_RBP_CNTL,     0x0],
+        [A6XXRegs.REG_A6XX_RB_DBG_ECO_CNTL, 0x0],
+]
+
+add_gpus([
+        GPUId(chip_id=0x43020100, name="FD722"),
+        GPUId(chip_id=0xffff43020100, name="FD722"),
+    ], A6xxGPUInfo(
+        CHIP.A7XX,
+        [a7xx_base, a7xx_gen1],
+        num_ccu = 2,
+        tile_align_w = 64,
+        tile_align_h = 32,
+        tile_max_w = 1024,
+        tile_max_h = 1024,
+        num_vsc_pipes = 32,
+        cs_shared_mem_size = 32 * 1024,
+        wave_granularity = 2,
+        fibers_per_sp = 128 * 2 * 16,
+        highest_bank_bit = 16,
+        raw_magic_regs = a722_raw_magic_regs,
+    ))
+# END FD722_CUSTOM
+
+"""
+for _chip in ("0x43020100", "0xffff43020100"):
+    _needle = f"chip_id={_chip}"
+    while True:
+        _idx = s_devs.find(_needle)
+        if _idx < 0:
+            break
+        _st = s_devs.rfind("add_gpus([", 0, _idx)
+        assert _st >= 0, f"Found {_needle}, missing add_gpus start"
+        s_devs = s_devs[:_st] + s_devs[_find_call_end(s_devs, _st):]
+_anc = s_devs.find("chip_id=0x07030002")
+assert _anc >= 0, "FD725 anchor chip_id=0x07030002 not found"
+_bst = s_devs.rfind("add_gpus([", 0, _anc)
+assert _bst >= 0, "FD725 add_gpus start not found"
+s_devs = s_devs[:_bst] + fd722_block + s_devs[_bst:]
+compile(s_devs, str(p_devs), "exec")
+p_devs.write_text(s_devs, encoding="utf-8")
+print("Patched (A722): Vauzi-17 hardware raw_magic_regs & num_ccu=2")
 
 # 3) Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion)
 p_tph = Path("src/freedreno/vulkan/tu_pipeline.h")
@@ -1397,10 +1507,14 @@ VK_PATCH="$(grep -E '^#define VK_HEADER_VERSION ' include/vulkan/vulkan_core.h |
 DRIVER_VER="Vulkan 1.4.${VK_PATCH:-367}"
 ZIP_NAME="${PKG_PREFIX}-${MESA_VER}-${GITHASH}.zip"
 
+LIB_NAME="vulkan.ad0xxx.so"
 OUT_STAGE="${WORKDIR}/pkg-${VARIANT}"
 rm -rf "${OUT_STAGE}"
 mkdir -p "${OUT_STAGE}"
-cp "${SO_PATH}" "${OUT_STAGE}/libvulkan_freedreno.so"
+cp "${SO_PATH}" "${OUT_STAGE}/${LIB_NAME}"
+if command -v patchelf >/dev/null 2>&1; then
+  patchelf --set-soname "${LIB_NAME}" "${OUT_STAGE}/${LIB_NAME}"
+fi
 
 cat <<META > "${OUT_STAGE}/meta.json"
 {
@@ -1412,7 +1526,7 @@ cat <<META > "${OUT_STAGE}/meta.json"
   "vendor": "Mesa",
   "driverVersion": "${DRIVER_VER}",
   "minApi": ${SDK_VER},
-  "libraryName": "libvulkan_freedreno.so"
+  "libraryName": "${LIB_NAME}"
 }
 META
 
@@ -1431,5 +1545,5 @@ print("Verified meta.json for Peanuts Native:", name, "->", lib)
 PY
 
 rm -f "${WORKDIR}/${ZIP_NAME}"
-(cd "${OUT_STAGE}" && zip -q -j "${WORKDIR}/${ZIP_NAME}" libvulkan_freedreno.so meta.json)
+(cd "${OUT_STAGE}" && zip -q -j "${WORKDIR}/${ZIP_NAME}" "${LIB_NAME}" meta.json)
 echo "Built: ${WORKDIR}/${ZIP_NAME}"
