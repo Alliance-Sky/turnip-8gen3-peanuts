@@ -159,6 +159,16 @@ if [ "${VARIANT}" = "gen8" ]; then
       93cf589e45 # ir3/ra: Fix spillall without merged regs
       3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
       25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
+      # Additional 9 audited A8xx-safe ir3/tu/nir perf cherry-picks
+      7578f49e1f # ir3: allow (ei) in non-start blocks in uniform control flow
+      0dd04efaaf # tu/autotune: Count samples passed per tile in GMEM
+      f0bc8697   # tu: Mark signed 4x8 integer dot products as accelerated
+      e14789a7   # tu: Report unsigned and mixed 4x8 dot acceleration with dp4acc
+      8159fedf1b # nir/opt_copy_prop_vars: don't create a copies array just to kill nothing
+      de02d09b62 # nir/algebraic: optimize bcsel(, fmul(b, ), fmul(b, )) late too
+      061fcb83eb # nir/algebraic: optimize ixor/ior(cmp, ncmp) -> true
+      7752a81fbd # nir/algebraic: optimize fsub(fadd)/fadd(fsub) late
+      e3386e5db1 # nir/algebraic: optimize bcsel(a, inot(b), b) -> ixor(a, b)
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
@@ -1012,7 +1022,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +84 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +93 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
