@@ -73,7 +73,7 @@ jobs:
           pick_pgo() {
             local base="$1"
             for f in "pgo/${base}.profdata.zst" "pgo/${base}.profdata"; do
-              [ -f "$f" ] && { echo "$f"; return 0; }
+              [ -f "$f" ] && { echo "$PWD/$f"; return 0; }
             done
             echo ""
           }
