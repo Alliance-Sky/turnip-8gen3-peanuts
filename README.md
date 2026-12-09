@@ -22,3 +22,11 @@ Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanu
 1. Go to **Actions → Build Turnip (Peanuts Native) → Run workflow**.
 2. Download the matching `.zip` for your GPU from the GitHub Release (or workflow artifact).
 3. In **Peanuts Native**: **Settings → GPU driver → Install… → Pick a zip…** and select the downloaded `.zip`.
+
+## Credits
+- **Alliance Sky** — Repository owner, build maintainer, Peanuts Native tunings, and Snapdragon 8 Gen 3 (Adreno 750) PGO profile data
+- **cLancy** — Snapdragon 870 (Adreno 650) PGO profile data
+- **Mesa / Freedreno / Turnip Developers** — Upstream Turnip Vulkan driver (`tu`, `ir3`, `nir`, `kgsl`)
+- **[whitebelyash](https://github.com/whitebelyash/mesa-unified)** — `mesa-unified` (`turnip/gen8`) base for Adreno 8xx / Gen 8 builds
+- **Peanuts Native** — Emulator & custom Vulkan driver integration (`DriverZip`, `DM_VK_GPU_FLOOR`, UBWC auto-hint)
+- **bylaws (`libadrenotools`)** — Android custom Adreno driver loading framework
