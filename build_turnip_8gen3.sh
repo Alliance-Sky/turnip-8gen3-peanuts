@@ -63,6 +63,9 @@ else
   git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
   if ! git -C "${SRC_DIR}" rev-parse --verify "${MESA_REF}^{commit}" >/dev/null 2>&1; then
     git -C "${SRC_DIR}" fetch --unshallow origin || git -C "${SRC_DIR}" fetch origin
+  elif ! git -C "${SRC_DIR}" rev-parse --verify "7578f49e1f^{commit}" >/dev/null 2>&1; then
+    echo "Fetching latest upstream Mesa commits for cherry-picks..."
+    git -C "${SRC_DIR}" fetch --shallow-since="2026-10-01" origin main
   fi
   git -C "${SRC_DIR}" reset --hard
   git -C "${SRC_DIR}" checkout -f "${MESA_REF}"
@@ -252,6 +255,19 @@ compile(s_dev, str(p_dev), "exec")
 p_dev.write_text(s_dev, encoding="utf-8")
 print("Patched (Gen8): RB_RESOLVE_CR_CNTL=1 & cube_coord_hang_quirk=True")
 
+# 4b) Gen8: default sysmem (disable_gmem = True) on A810/A812 and A829 (broken GMEM),
+#     while allowing TU_DEBUG=gmem to override in tu_cmd_buffer.cc
+for _a8_chip, _a8_key in (("0x44010000", "gmem_size = 576 * 1024,"), ("0x44030a20", "gmem_size = 2 * 1024 * 1024,")):
+    _cidx = s_dev.find(f"chip_id={_a8_chip}")
+    assert _cidx >= 0, f"Gen8 chip {_a8_chip} not found in freedreno_devices.py"
+    _kidx = s_dev.find(_a8_key, _cidx)
+    assert _kidx >= 0 and _kidx - _cidx < 2500, f"Gen8 anchor {_a8_key} not found near {_a8_chip}"
+    if "disable_gmem" not in s_dev[_cidx:_kidx + 200]:
+        s_dev = s_dev[:_kidx + len(_a8_key)] + "\n            disable_gmem = True," + s_dev[_kidx + len(_a8_key):]
+compile(s_dev, str(p_dev), "exec")
+p_dev.write_text(s_dev, encoding="utf-8")
+print("Patched (Gen8): disable_gmem = True on A810/A812 & A829")
+
 # 5) A8XX FORCE_BI_DIR_LRZ_DISABLE in sysmem/disabled-LRZ + SP hysteresis (Vauzi-17 / DroidDeck)
 p_cmd = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
 s_cmd = p_cmd.read_text(encoding="utf-8")
@@ -303,6 +319,9 @@ new_lrz = (
 )
 assert s_lrz.count(old_lrz) == 1, "tu_lrz.cc anchor mismatch"
 p_lrz.write_text(s_lrz.replace(old_lrz, new_lrz, 1), encoding="utf-8")
+if "if (no_gmem) {" in s_cmd:
+    s_cmd = s_cmd.replace("if (no_gmem) {", "if (no_gmem && !TU_DEBUG(GMEM)) {", 1)
+    p_cmd.write_text(s_cmd, encoding="utf-8")
 print("Patched (Gen8): FORCE_BI_DIR_LRZ_DISABLE & SP hysteresis")
 
 # 6) A8XX cube-map NaN/zero coordinate sanitizer in freedreno_dev_info.h & ir3_nir.c
@@ -1071,6 +1090,17 @@ else
       # Additional safest upstream NIR correctness cherry-pick
       895b9ed8a5 # nir: require nnan and nsz for dot-product zero removal
       7a43431e65 # tu: Enable generic clear on all A7XX
+      # Additional 10 audited upstream ir3/tu/nir perf & A740 stability cherry-picks
+      7578f49e1f # ir3: allow (ei) in non-start blocks in uniform control flow
+      0dd04efaaf # tu/autotune: Count samples passed per tile in GMEM
+      5c8e91c069 # nir/opt_preamble: Avoid duplicate stores when building a preamble
+      8b4443e756 # nir/opt_preamble: Avoid rallocing the remap table
+      8159fedf1b # nir/opt_copy_prop_vars: don't create a copies array just to kill nothing
+      de02d09b62 # nir/algebraic: optimize bcsel(, fmul(b, ), fmul(b, )) late too
+      061fcb83eb # nir/algebraic: optimize ixor/ior(cmp, ncmp) -> true
+      7752a81fbd # nir/algebraic: optimize fsub(fadd)/fadd(fsub) late
+      e3386e5db1 # nir/algebraic: optimize bcsel(a, inot(b), b) -> ixor(a, b)
+      c534b8df83 # freedreno: update SP_DBG_ECO_CNTL magic reg value on A740
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
@@ -1186,7 +1216,7 @@ add_gpus([
         GPUId(chip_id=0xffff43020100, name="FD722"),
     ], A6xxGPUInfo(
         CHIP.A7XX,
-        [a7xx_base, a7xx_gen1],
+        [a7xx_base, a7xx_gen1, GPUProps(disable_gmem = True)],
         num_ccu = 2,
         tile_align_w = 64,
         tile_align_h = 32,
@@ -1219,6 +1249,43 @@ s_devs = s_devs[:_bst] + fd722_block + s_devs[_bst:]
 compile(s_devs, str(p_devs), "exec")
 p_devs.write_text(s_devs, encoding="utf-8")
 print("Patched (A722): Vauzi-17 hardware raw_magic_regs & num_ccu=2")
+
+# 2b) Default sysmem (disable_gmem = True) on A710, A720, and A722 (small/buggy GMEM);
+#     overridable via TU_DEBUG=gmem. Leaves A6xx, A725, A730, A740, A750 untouched.
+for _a7_chip in ("0x07010000", "0x43020000"):
+    _cidx = s_devs.find(f"chip_id={_a7_chip}")
+    assert _cidx >= 0, f"A7xx chip {_a7_chip} not found in freedreno_devices.py"
+    _pidx = s_devs.find("[a7xx_base, a7xx_gen1],", _cidx)
+    assert _pidx >= 0 and _pidx - _cidx < 400, f"A7xx props anchor not found for {_a7_chip}"
+    s_devs = s_devs[:_pidx] + "[a7xx_base, a7xx_gen1, GPUProps(disable_gmem = True)]," + s_devs[_pidx + len("[a7xx_base, a7xx_gen1],"):]
+compile(s_devs, str(p_devs), "exec")
+p_devs.write_text(s_devs, encoding="utf-8")
+
+p_di_std = Path("src/freedreno/common/freedreno_dev_info.h")
+s_di_std = p_di_std.read_text(encoding="utf-8")
+if "bool disable_gmem;" not in s_di_std:
+    assert s_di_std.count("   } props;\n") == 1, "freedreno_dev_info.h props anchor mismatch (std)"
+    s_di_std = s_di_std.replace("   } props;\n", "      bool disable_gmem;\n   } props;\n", 1)
+    p_di_std.write_text(s_di_std, encoding="utf-8")
+
+p_cmd_std = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
+s_cmd_std = p_cmd_std.read_text(encoding="utf-8")
+old_sysmem = (
+    '   if (TU_DEBUG(SYSMEM)) {\n'
+    '      cmd->state.rp.force_render_mode_reason = "TU_DEBUG(SYSMEM)";\n'
+    '      return true;\n'
+    '   }\n'
+)
+new_sysmem = old_sysmem + (
+    '\n'
+    '   if (cmd->device->physical_device->dev_info.props.disable_gmem && !TU_DEBUG(GMEM)) {\n'
+    '      cmd->state.rp.force_render_mode_reason = "GPU default sysmem (TU_DEBUG=gmem to override)";\n'
+    '      return true;\n'
+    '   }\n'
+)
+assert s_cmd_std.count(old_sysmem) == 1, "tu_cmd_buffer.cc TU_DEBUG(SYSMEM) anchor mismatch (std)"
+p_cmd_std.write_text(s_cmd_std.replace(old_sysmem, new_sysmem, 1), encoding="utf-8")
+print("Patched (A710/A720/A722): disable_gmem = True (default sysmem, TU_DEBUG=gmem overrides)")
 
 # 3) Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion)
 p_tph = Path("src/freedreno/vulkan/tu_pipeline.h")
@@ -1431,7 +1498,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +70 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +80 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
