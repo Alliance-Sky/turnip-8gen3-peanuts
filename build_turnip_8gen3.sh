@@ -2,10 +2,9 @@
 set -euo pipefail
 
 MESA_REF="${MESA_REF:-2648b2059f}" # Turnip 27.0.0-R2 (known clean on Adreno 7xx in Peanuts KnownDrivers.java)
-GEN8_REPO="${GEN8_REPO:-https://github.com/whitebelyash/mesa-unified.git}"
-GEN8_BRANCH="${GEN8_BRANCH:-turnip/gen8}"
+GEN8_MESA_REF="${GEN8_MESA_REF:-b6d490eaa1}" # Upstream Mesa 27.0.0-devel (native Adreno 810/812/825/829/830/831/840)
 NDK_VER="${NDK_VER:-android-ndk-r29}"
-VARIANT="${VARIANT:-standard}" # standard (Adreno 6xx/7xx) | gen8 (Adreno 810/812/825/829/830/840 via whitebelyash/mesa-unified turnip/gen8)
+VARIANT="${VARIANT:-standard}" # standard (Adreno 6xx/7xx) | gen8 (Adreno 810/812/825/829/830/831/840 via upstream Mesa 27)
 PGO_MODE="${PGO_MODE:-none}"   # none | generate (instrumented training build) | use (PGO-optimized build)
 PGO_PROFILE="${PGO_PROFILE:-}" # path to .profdata or .profdata.zst when PGO_MODE=use
 WORKDIR="${WORKDIR:-$(pwd)/turnip_workdir}"
@@ -46,13 +45,15 @@ fi
 # 2. Mesa source
 if [ "${VARIANT}" = "gen8" ]; then
   if [ ! -d "${SRC_DIR}/.git" ]; then
-    echo "Cloning Gen8 Mesa (${GEN8_REPO} @ ${GEN8_BRANCH})..."
-    git clone --depth=1 --single-branch --branch "${GEN8_BRANCH}" "${GEN8_REPO}" "${SRC_DIR}"
-  else
-    git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
-    git -C "${SRC_DIR}" fetch --depth=1 origin "${GEN8_BRANCH}"
-    git -C "${SRC_DIR}" reset --hard FETCH_HEAD
+    echo "Cloning upstream Mesa for Gen8 (shallow since 2026-12-01, full blobs)..."
+    git clone --shallow-since="2026-12-01" --single-branch --branch main --no-checkout "${MESA_REPO}" "${SRC_DIR}"
   fi
+  git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
+  if ! git -C "${SRC_DIR}" rev-parse --verify "${GEN8_MESA_REF}^{commit}" >/dev/null 2>&1; then
+    git -C "${SRC_DIR}" fetch --shallow-since="2026-12-01" origin main || git -C "${SRC_DIR}" fetch origin
+  fi
+  git -C "${SRC_DIR}" reset --hard
+  git -C "${SRC_DIR}" checkout -f "${GEN8_MESA_REF}"
   git -C "${SRC_DIR}" clean -fdx
 else
   # Shallow clone with full blobs avoids GitLab promisor fetch failures during cherry-picks
@@ -77,136 +78,18 @@ cd "${SRC_DIR}"
 # 3. Variant-specific safety checks & cherry-picks
 CHERRY_NOTE=""
 if [ "${VARIANT}" = "gen8" ]; then
-  # Cherry-pick 42 audited upstream Mesa tu/kgsl/a8xx/ir3 stability & perf commits onto turnip/gen8 (9c7e022677)
-  if [ "$(git rev-parse --short=10 HEAD)" = "9c7e022677" ]; then
-    if ! git remote get-url upstream >/dev/null 2>&1; then
-      git remote add upstream "${MESA_REPO}"
-    fi
-    echo "Fetching upstream Mesa commits for Gen8 cherry-picks..."
-    git fetch --shallow-since="2026-08-05" upstream main
-    GEN8_CHERRY_PICKS=(
-      # KGSL sync, zero-timeout fence & leak fixes (MR 44838 + follow-ups)
-      b889ab52c  # tu/kgsl: Prevent overflow in kgsl_queue_wait_fence
-      b7ad24ada  # tu/kgsl: Distinguish timestamp and sync wait errors
-      e984ef294  # tu/kgsl: Prevent indefinite wait times for 0 timeout waits
-      6cb65e613  # tu/kgsl: Always round up the wait timeout
-      9a6269f65  # tu/kgsl: Prevent OOB array access in kgsl_syncobj_foreach_state
-      59c291f64  # tu/kgsl: Select the earliest timestamp for wait-any
-      9dea49d13  # tu/kgsl: Correctly interpret poll result in wait_any
-      11b1a235a  # tu/kgsl: Propagate syncobj export failures
-      7e0a2b88e  # tu/kgsl: Handle syncobj errors in queue_submit
-      1da50a1b9  # tu/kgsl: Correctly merge timestamps and sync files
-      2e30bbd3b  # tu/kgsl: Handle FD-only waits in wait_any
-      baa85bd07  # tu/kgsl: Fix single-queue timestamp waits in wait_any
-      d498e0830  # tu: Add missing munmap() in kgsl_bo_user_map()
-      dc671cbf0  # tu/kgsl: Fix profile obj leak and check suballoc result
-      # A8xx hardware & render-pass stability
-      2ce86eedc  # tu/lrz: Fix partial LRZ fast-clear on A8XX
-      14656cee8  # tu: Split large indirect draws on A8xx
-      7638039f1  # tu: Split large indirect count draws on A8xx
-      c88b6ebd3  # tu: Fix bindless descriptor invalidate sequence
-      a995eaeda  # tu: Make CmdClearAttachments record TU_ACCESS_BLIT_WRITE_GMEM access
-      # Draw-call CPU, GPL, occlusion query & autotune
-      88b01a7c2  # tu: Dirty shader consts on set bind only if shaders use set base addrs
-      5de9701e0  # tu: Don't load dynamic descriptor offsets for the empty FS
-      91a36b060  # tu: Don't emit scissors when scissor_count = 0
-      497c9e9ef  # tu: Use the empty FS when linking without a fragment shader library
-      09a0d2051  # tu: Fix tu_descriptor_set UAF in tu_descriptor_set_create
-      1c87c6018  # tu: WFI before reading registers that were just written
-      98d113624  # tu: Wait for pending occlusion query writes before resetting the query
-      a21787b3a  # tu: Properly wait for mem writes to finish in emit_copy_query_pool_results
-      82faea4f5  # tu/autotune: Order dropping an RP history reference before its reaping
-      bda4a6770  # tu/autotune: Remove latency tracking entries once their spikes are old
-      7c9b2268a  # tu/autotune: Take one RP history reference per RP decided
-      # ir3 shader throughput & hazard fixes
-      008ca930c  # ir3: count half registers when deciding to double the thread size
-      29db4909d  # ir3/ra: fix DOUBLE_ONLY register limit unit
-      2860cb498  # ir3: don't align preamble allocs to const_upload_unit
-      905c83903  # ir3: only fuse imad24 if the imul24 is only used by iadd
-      35043582a  # ir3: fuse umad24
-      9b0a38cab  # ir3: Renormalize 1-bit results of shfl, movs and read_cond.macro
-      df84ca3e6  # ir3/array_to_ssa: don't resolve readers to deleted phis
-      7e40a3505  # ir3/ra: compare reloaded defs when merging live-in predicates
-      a4a7807c0  # ir3/legalize: keep (ss)/(sy) of jumps removed by opt_jump
-      046f0aea5  # ir3: fix is_{ss,sy}_producer for local atomics
-      923686d15  # ir3: fix is_ss_producer for resinfo/resbase
-      5d9860985  # ir3: fix is_ss_producer for non-ALU instruction writing uGPR
-      # Additional 12 audited perf cherry-picks (LRZ, GMEM, FDM, NIR, ir3/sched)
-      74865282c  # tu: Don't write LRZ direction when not writing LRZ
-      f6239b4be  # tu: Don't store attachments before dynamic custom resolve subpass
-      99b98992c  # tu: Stop writing two copies of the FDM viewport/scissor state
-      5c57ee483  # ir3: Start using nir_opt_phi_to_bool
-      f71d93287  # ir3: Start using nir_opt_algebraic_distribute_src_mods
-      8f491f606  # ir3: Only call nir_opt_shrink_vectors once
-      d0a176967  # ir3/sched: remove references to predicate registers
-      944d5eccf  # ir3/sched: move split_addr up in its file
-      fb3835436  # ir3/sched: move some common code into split_addr
-      9fe3d908e  # ir3/sched: fix check for ready addr users
-      f8f832edd  # ir3/sched: add ir to ctx
-      9e285a37f  # ir3/sched: allow a0.x/a1.x writes to be scheduled earlier
-      # Additional 3 audited A8xx-safe nir/ir3/tu perf & robustness cherry-picks
-      fa252c1c   # nir/lower_idiv: add an fp32 correction path for 32-bit udiv (prereq for 6259aefc)
-      6259aefc   # ir3: use the fp32 udiv correction path (A830-verified, 31->17 ops)
-      c8135a28   # tu: Actually advertise VK_EXT_pipeline_robustness
-      # Additional 6 audited A8xx-safe ir3/tu perf & stability cherry-picks
-      3fb7bed41  # ir3: run late algebraic to a fixed point in ir3_context_init
-      1887da10a  # tu: Fix inverted variable-descriptor check in can_speculate_descriptor_load
-      8a494f248  # tu: Emit pending flushes when ending a command buffer in a s/r chain
-      6d98187b1  # tu: Skip zero sized inline uniform blocks
-      78fd465ce  # tu: Clear unused SP_xS_BASEs
-      73334330d  # ir3: do not force the doubled threadsize for a variable workgroup size
-      # Additional 3 audited upstream stability/correctness cherry-picks
-      93cf589e45 # ir3/ra: Fix spillall without merged regs
-      3a8ab87f92 # vulkan: use the cloned initial sample locations in CmdBeginRenderPass2
-      25b1b40162 # vulkan: only consider ds resolve modes if there is a ds attachment with MSRTSS
-      # Additional 9 audited A8xx-safe ir3/tu/nir perf cherry-picks
-      7578f49e1f # ir3: allow (ei) in non-start blocks in uniform control flow
-      0dd04efaaf # tu/autotune: Count samples passed per tile in GMEM
-      f0bc8697   # tu: Mark signed 4x8 integer dot products as accelerated
-      e14789a7   # tu: Report unsigned and mixed 4x8 dot acceleration with dp4acc
-      8159fedf1b # nir/opt_copy_prop_vars: don't create a copies array just to kill nothing
-      de02d09b62 # nir/algebraic: optimize bcsel(, fmul(b, ), fmul(b, )) late too
-      061fcb83eb # nir/algebraic: optimize ixor/ior(cmp, ncmp) -> true
-      7752a81fbd # nir/algebraic: optimize fsub(fadd)/fadd(fsub) late
-      e3386e5db1 # nir/algebraic: optimize bcsel(a, inot(b), b) -> ixor(a, b)
-      # Additional 4 audited zero-risk ir3/nir/tu compile-time & perf cherry-picks
-      df4ac9017f # ir3: keep separate dominance stacks in merge_sets_interfere
-      ebbab82c3f # nir: Stop iterating everything when lowering halt to return
-      8086086e8f # nir/opt_intrinsics: optimize more bitwise alu of inverse_ballot
-      f657bc3863 # tu: Lower optimalBufferCopy{Offset,RowPitch}Alignment
-    )
-    for sha in "${GEN8_CHERRY_PICKS[@]}"; do
-      echo "Cherry-picking (Gen8) ${sha}..."
-      git cherry-pick --no-commit "${sha}"
-    done
-    echo "Applying scoped (Gen8) ce116a018 (tu: Drop CCU depth invalidation on occlusion query end)..."
-    git diff ce116a018^ ce116a018 -- src/freedreno/vulkan/tu_query_pool.cc | git apply
-    echo "Applying scoped (Gen8) 245fb9d0 (tu: mark dynamic descriptor sizes of empty shaders unknown)..."
-    git diff 245fb9d0^ 245fb9d0 -- src/freedreno/vulkan/tu_shader.cc | git apply
-    echo "Applying scoped (Gen8) 51b547df (tu: Avoid GMEM blit-event resolves for 4444 and 1555 formats)..."
-    git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
-    echo "Applying scoped (Gen8) cd30db68fc (util/u_idalloc: keep sparse allocations inside their segment)..."
-    git diff cd30db68fc^ cd30db68fc -- src/util/u_idalloc.c | git apply
+  # Verify upstream KGSL syncobj merge fix (MR 44838) is present
+  grep -q "kgsl_syncobj_merge(struct tu_device \*device" src/freedreno/vulkan/tu_knl_kgsl.cc \
+    || { echo "ERROR: Gen8 Mesa ref ${GEN8_MESA_REF} lacks upstream kgsl_syncobj_merge fix (MR 44838)"; exit 1; }
 
-    # Audited Gen8 community stability fixes (Banners-Turnip / StevenMXZ / WinNative):
-    # 1) Keep a8xx_base supports_double_threadsize=False (fixes 660/660 A830 subgroup compute fails)
-    # 2) Emit GRAS_LRZ_COLOR_COMP_MASK in A8xx blend state (LRZ color-mask correctness)
-    # 3) Fetch A8xx IB command streams through a KGSL VBO alias (prevents random A8xx GPU hangs)
+  # Audited Gen8 stability & perf patches on top of upstream Mesa 27.0.0-devel (b6d490eaa1):
+  # (All 79 previous turnip/gen8 cherry-picks & supports_double_threadsize=False are already upstream)
+  if [ "$(git rev-parse --short=10 HEAD)" = "b6d490eaa1" ]; then
     python3 - <<'PY'
 from pathlib import Path
 
-# 1) a8xx_base supports_double_threadsize = False
 p_dev = Path("src/freedreno/common/freedreno_devices.py")
 s_dev = p_dev.read_text(encoding="utf-8")
-a = s_dev.find("a8xx_base = GPUProps(")
-b = s_dev.find("\na8xx_base_raw_magic_regs", a)
-assert a >= 0 and b >= 0, "a8xx_base block not found"
-blk = s_dev[a:b]
-assert blk.count("supports_double_threadsize = True,") == 1, "supports_double_threadsize anchor mismatch"
-s_dev = s_dev[:a] + blk.replace("supports_double_threadsize = True,", "supports_double_threadsize = False,", 1) + s_dev[b:]
-compile(s_dev, str(p_dev), "exec")
-p_dev.write_text(s_dev, encoding="utf-8")
-print("Patched (Gen8): a8xx_base supports_double_threadsize = False")
 
 # 2) A8XX GRAS_LRZ_COLOR_COMP_MASK in tu_pipeline.cc
 p_pipe = Path("src/freedreno/vulkan/tu_pipeline.cc")
@@ -270,15 +153,25 @@ compile(s_dev, str(p_dev), "exec")
 p_dev.write_text(s_dev, encoding="utf-8")
 print("Patched (Gen8): RB_RESOLVE_CR_CNTL=1 & cube_coord_hang_quirk=True")
 
-# 4b) Gen8: default sysmem (disable_gmem = True) on A810/A812 and A829 (broken GMEM),
+# 4b) Gen8: default sysmem (disable_gmem = True) on A810/A812 and A829 (small/buggy GMEM),
 #     while allowing TU_DEBUG=gmem to override in tu_cmd_buffer.cc
-for _a8_chip, _a8_key in (("0x44010000", "gmem_size = 576 * 1024,"), ("0x44030a20", "gmem_size = 2 * 1024 * 1024,")):
+for _a8_chip, _a8_old, _a8_new in (
+    (
+        "0xffff44010000",
+        "            has_fs_tex_prefetch = False,\n",
+        "            has_fs_tex_prefetch = False,\n            disable_gmem = True,\n",
+    ),
+    (
+        "0xffff44030a20",
+        "            shading_rate_matches_vk = True,  # TODO confirm this\n",
+        "            shading_rate_matches_vk = True,  # TODO confirm this\n            disable_gmem = True,\n",
+    ),
+):
     _cidx = s_dev.find(f"chip_id={_a8_chip}")
     assert _cidx >= 0, f"Gen8 chip {_a8_chip} not found in freedreno_devices.py"
-    _kidx = s_dev.find(_a8_key, _cidx)
-    assert _kidx >= 0 and _kidx - _cidx < 2500, f"Gen8 anchor {_a8_key} not found near {_a8_chip}"
-    if "disable_gmem" not in s_dev[_cidx:_kidx + 200]:
-        s_dev = s_dev[:_kidx + len(_a8_key)] + "\n            disable_gmem = True," + s_dev[_kidx + len(_a8_key):]
+    _kidx = s_dev.find(_a8_old, _cidx)
+    assert _kidx >= 0 and _kidx - _cidx < 1200, f"Gen8 anchor not found near {_a8_chip}"
+    s_dev = s_dev[:_kidx] + _a8_new + s_dev[_kidx + len(_a8_old):]
 compile(s_dev, str(p_dev), "exec")
 p_dev.write_text(s_dev, encoding="utf-8")
 print("Patched (Gen8): disable_gmem = True on A810/A812 & A829")
@@ -334,16 +227,30 @@ new_lrz = (
 )
 assert s_lrz.count(old_lrz) == 1, "tu_lrz.cc anchor mismatch"
 p_lrz.write_text(s_lrz.replace(old_lrz, new_lrz, 1), encoding="utf-8")
-if "if (no_gmem) {" in s_cmd:
-    s_cmd = s_cmd.replace("if (no_gmem) {", "if (no_gmem && !TU_DEBUG(GMEM)) {", 1)
+if "props.disable_gmem" not in s_cmd:
+    old_gmem_chk = (
+        "   if (TU_DEBUG(SYSMEM)) {\n"
+        "      cmd->state.rp.force_render_mode_reason = \"TU_DEBUG(SYSMEM)\";\n"
+        "      return true;\n"
+        "   }\n"
+    )
+    new_gmem_chk = old_gmem_chk + (
+        "\n"
+        "   if (cmd->device->physical_device->dev_info.props.disable_gmem && !TU_DEBUG(GMEM)) {\n"
+        "      cmd->state.rp.force_render_mode_reason = \"disable_gmem\";\n"
+        "      return true;\n"
+        "   }\n"
+    )
+    assert s_cmd.count(old_gmem_chk) == 1, "tu_cmd_buffer.cc disable_gmem anchor mismatch"
+    s_cmd = s_cmd.replace(old_gmem_chk, new_gmem_chk, 1)
     p_cmd.write_text(s_cmd, encoding="utf-8")
-print("Patched (Gen8): FORCE_BI_DIR_LRZ_DISABLE & SP hysteresis")
+print("Patched (Gen8): FORCE_BI_DIR_LRZ_DISABLE, SP hysteresis & disable_gmem (TU_DEBUG=gmem overrides)")
 
 # 6) A8XX cube-map NaN/zero coordinate sanitizer in freedreno_dev_info.h & ir3_nir.c
 p_di = Path("src/freedreno/common/freedreno_dev_info.h")
 s_di = p_di.read_text(encoding="utf-8")
 old_di = "   } props;\n"
-new_di = "      bool cube_coord_hang_quirk;\n   } props;\n"
+new_di = "      bool cube_coord_hang_quirk;\n      bool disable_gmem;\n   } props;\n"
 assert s_di.count(old_di) == 1, "freedreno_dev_info.h props anchor mismatch"
 p_di.write_text(s_di.replace(old_di, new_di, 1), encoding="utf-8")
 
@@ -612,7 +519,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 
-# Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion on GPL)
+# Droid-Deck tu/0002: keep retained LTO NIR serialized (prevents Android ralloc mmap exhaustion)
 import re
 p_tph = Path("src/freedreno/vulkan/tu_pipeline.h")
 s_tph = p_tph.read_text(encoding="utf-8")
@@ -627,7 +534,7 @@ if "struct tu_serialized_nir" not in s_tph:
         s_tph,
     )
     m_lib = re.search(r"(   struct \{\n)      nir_shader \*nir;(\n      struct tu_shader_key key;\n)", s_tph)
-    assert m_ns and m_lib, "tu_pipeline.h anchor missing for serialized retained NIR (Gen8)"
+    assert m_ns and m_lib, "tu_pipeline.h anchor missing for serialized retained NIR"
     s_tph = s_tph[:m_ns.start()] + (
         "struct tu_serialized_nir\n{\n   void *data;\n   size_t size;\n};\n\n"
         "struct tu_nir_shaders\n{\n"
@@ -655,8 +562,8 @@ if "struct tu_serialized_nir" not in s_tph:
          "   nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };\n   struct tu_serialized_nir retained_nir[ARRAY_SIZE(nir)] = {};"),
         ("            if (library->shaders[j].nir) {\n               assert(!nir[j]);\n               nir[j] = nir_shader_clone(builder->mem_ctx,\n                     library->shaders[j].nir);",
          "            if (library->shaders[j].nir.data) {\n               assert(!nir[j]);\n               nir[j] = tu_deserialize_nir(builder->mem_ctx, builder->device,\n                                           &library->shaders[j].nir);\n               if (!nir[j])\n                  return VK_ERROR_OUT_OF_HOST_MEMORY;"),
-        ("         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = (mesa_shader_stage) (stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            nir_shaders->nir[stage] = post_link_nir[stage];\n         }",
-         "         bool serialized = nir_shaders;\n         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = (mesa_shader_stage) (stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            if (serialized)\n               serialized = tu_serialize_nir(post_link_nir[stage],\n                                             &nir_shaders->nir[stage]);\n            ralloc_free(post_link_nir[stage]);\n            post_link_nir[stage] = NULL;\n         }\n\n         if (!serialized) {\n            result = VK_ERROR_OUT_OF_HOST_MEMORY;\n            goto fail;\n         }"),
+        ("         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = static_cast<mesa_shader_stage>(stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            nir_shaders->nir[stage] = post_link_nir[stage];\n         }",
+         "         bool serialized = nir_shaders;\n         for (mesa_shader_stage stage = MESA_SHADER_VERTEX;\n              stage < ARRAY_SIZE(nir); stage = static_cast<mesa_shader_stage>(stage + 1)) {\n            if (!post_link_nir[stage])\n               continue;\n\n            if (serialized)\n               serialized = tu_serialize_nir(post_link_nir[stage],\n                                             &nir_shaders->nir[stage]);\n            ralloc_free(post_link_nir[stage]);\n            post_link_nir[stage] = NULL;\n         }\n\n         if (!serialized) {\n            result = VK_ERROR_OUT_OF_HOST_MEMORY;\n            goto fail;\n         }"),
         ("         if (nir_shaders->nir[stage]) {\n            post_link_nir[stage] = nir_shaders->nir[stage];\n         }",
          "         if (nir_shaders->nir[stage].data) {\n            retained_nir[stage] = nir_shaders->nir[stage];\n         }"),
         ("         if (!post_link_nir[stage] && library->shaders[stage].nir) {\n            post_link_nir[stage] = library->shaders[stage].nir;",
@@ -665,10 +572,11 @@ if "struct tu_serialized_nir" not in s_tph:
          "         library->shaders[stage].nir = retained_nir[stage];"),
     ]
     for a, b in repls:
-        assert s_tpc.count(a) == 1, f"tu_pipeline.cc anchor missing (Gen8): {a[:60]}"
+        assert s_tpc.count(a) == 1, f"tu_pipeline.cc anchor missing: {a[:60]}"
         s_tpc = s_tpc.replace(a, b, 1)
     p_tpc.write_text(s_tpc, encoding="utf-8")
     print("Patched (Gen8): Droid-Deck tu/0002 serialized retained NIR")
+
 PY
 
     echo "Applying (Gen8) KGSL VBO alias for A8xx command streams (prevents IB-free GPU hangs)..."
@@ -828,8 +736,8 @@ A8XX_VBO_PATCH
 +#define KGSL_IB_CACHE_MAX_BYTES (256ull * 1024 * 1024)
 +struct kgsl_ib_cache_entry {
 +   struct kgsl_ib_cache_entry *next;
-+   uint32_t handle, alias, flags;
-+   uint64_t size, iova, requested_size;
++   uint32_t handle, alias;
++   uint64_t flags, size, iova, requested_size;
 +};
 +
 +struct kgsl_ib_cache {
@@ -841,7 +749,7 @@ A8XX_VBO_PATCH
 +
 +static bool
 +kgsl_ib_cache_take(struct tu_device *dev, uint64_t size, uint64_t align,
-+                   uint32_t flags, struct kgsl_ib_cache_entry *out)
++                   uint64_t flags, struct kgsl_ib_cache_entry *out)
 +{
 +   struct kgsl_ib_cache *cache = dev->kgsl_ib_cache;
 +   if (!cache)
@@ -903,34 +811,32 @@ A8XX_VBO_PATCH
  static VkResult
  kgsl_bo_init(struct tu_device *dev,
               struct vk_object_base *base,
-@@ -445,10 +528,21 @@
+@@ -445,11 +528,22 @@
     if (flags & TU_BO_ALLOC_NO_32B_ROLLOVER)
-       req.flags |= KGSL_MEMFLAGS_FORCE_32BIT;
+       kgsl_flags |= KGSL_MEMFLAGS_FORCE_32BIT;
  
--   int ret;
--
--   ret = safe_ioctl(dev->physical_device->local_fd,
--                    IOCTL_KGSL_GPUMEM_ALLOC_ID, &req);
 +   /* KGSL may normalize returned flags; key by the original request. */
-+   const uint32_t requested_flags = req.flags;
++   const uint64_t requested_flags = kgsl_flags;
 +   struct kgsl_ib_cache_entry cached = {};
 +   bool reused = !lazy_vma && !(flags & TU_BO_ALLOC_REPLAYABLE) &&
 +      kgsl_bo_needs_alias(dev, flags) &&
-+      kgsl_ib_cache_take(dev, size, align, req.flags, &cached);
-+   int ret = 0;
++      kgsl_ib_cache_take(dev, size, align, requested_flags, &cached);
++
+    uint32_t id;
+    uint64_t mmapsize, gpuaddr;
+    int ret;
+ 
+-   if (kgsl_flags >> 32) {
 +   if (reused) {
-+      req.id = cached.handle;
-+      req.mmapsize = cached.size;
-+      req.gpuaddr = cached.iova;
-+   } else {
-+      ret = safe_ioctl(dev->physical_device->local_fd,
-+                       IOCTL_KGSL_GPUMEM_ALLOC_ID, &req);
-+   }
-    if (ret) {
-       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
-                        "GPUMEM_ALLOC_ID failed (%s)", strerror(errno));
-@@ -464,6 +558,9 @@
-       .name = tu_debug_bos_add(dev, req.mmapsize, name),
++      id = cached.handle;
++      mmapsize = cached.size;
++      gpuaddr = cached.iova;
++   } else if (kgsl_flags >> 32) {
+       /* kgsl_gpumem_alloc_id only has a 32-bit flags field, which would
+        * silently drop flags such as KGSL_MEMFLAGS_FORCE_32BIT.
+        */
+@@ -505,6 +599,9 @@
+       .name = tu_debug_bos_add(dev, mmapsize, name),
        .refcnt = 1,
        .shared_fd = -1,
 +      .alias_handle = cached.alias,
@@ -939,7 +845,7 @@ A8XX_VBO_PATCH
        .base = base,
     };
  
-@@ -475,7 +572,7 @@
+@@ -516,7 +613,7 @@
        result = kgsl_sparse_vma_map(dev, lazy_vma, bo, 0);
     } else if (flags & TU_BO_ALLOC_REPLAYABLE) {
        result = kgsl_bo_user_map(dev, bo, client_iova);
@@ -948,7 +854,7 @@ A8XX_VBO_PATCH
        result = kgsl_bo_create_alias(dev, bo, align);
        if (result != VK_SUCCESS)
           kgsl_bo_finish(dev, bo);
-@@ -614,6 +711,9 @@
+@@ -655,6 +752,9 @@
        close(bo->shared_fd);
  
     TU_RMV(bo_destroy, dev, bo);
@@ -958,7 +864,7 @@ A8XX_VBO_PATCH
  
     if (bo->alias_handle)
        kgsl_bo_destroy_alias(dev, bo);
-@@ -1865,13 +1965,42 @@
+@@ -1905,13 +2005,42 @@
  kgsl_device_init(struct tu_device *dev)
  {
     dev->fd = dev->physical_device->local_fd;
@@ -1008,7 +914,7 @@ A8XX_VBO_PATCH
  
     /* Virtual BO the GPU accesses this BO through, or 0 if none. */
     uint32_t alias_handle;
-+   uint32_t kgsl_alloc_flags;
++   uint64_t kgsl_alloc_flags;
 +   uint64_t kgsl_alloc_size;
  #endif
  
@@ -1027,9 +933,9 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +97 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (upstream Mesa 27.0.0-devel: Adreno 810/812/825/829/830/831/840) +14 audited tu/kgsl/a8xx/ir3 patches +KGSL pwr-constraint."
   else
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (upstream Mesa 27.0.0-devel: Adreno 810/812/825/829/830/831/840) +KGSL pwr-constraint."
   fi
 else
   # Verify upstream KGSL syncobj merge fix (MR 44838) is present
