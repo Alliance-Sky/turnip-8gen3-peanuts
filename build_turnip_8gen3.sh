@@ -933,7 +933,57 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (upstream Mesa 27.0.0-devel: Adreno 810/812/825/829/830/831/840) +14 audited tu/kgsl/a8xx/ir3 patches +KGSL pwr-constraint."
+
+    # StevenMXZ/WN-Turnip: request UBWC-compressed Android 14-16 swapchains on A8XX
+    # via VkAndroidHardwareBufferUsageANDROID (0x10000000 vendor usage bit, skipped on CPU access)
+    python3 - <<'PY'
+from pathlib import Path
+
+p_va = Path("src/vulkan/runtime/vk_android.c")
+s_va = p_va.read_text(encoding="utf-8")
+old_va = (
+    "   ahb_usage_props =\n"
+    "      vk_find_struct(props->pNext, ANDROID_HARDWARE_BUFFER_USAGE_ANDROID);\n"
+    "   if (ahb_usage_props)\n"
+    "      ahb_usage_props->androidHardwareBufferUsage = ahb_usage;"
+)
+new_va = (
+    "   ahb_usage_props =\n"
+    "      vk_find_struct(props->pNext, ANDROID_HARDWARE_BUFFER_USAGE_ANDROID);\n"
+    "   if (ahb_usage_props) {\n"
+    "      uint64_t wn_ahb_usage = ahb_usage;\n"
+    "      if (!(wn_ahb_usage & (AHARDWAREBUFFER_USAGE_CPU_READ_MASK |\n"
+    "                            AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK)))\n"
+    "         wn_ahb_usage |= pdevice->ahb_vendor_usage_compressed;\n"
+    "      ahb_usage_props->androidHardwareBufferUsage = wn_ahb_usage;\n"
+    "   }"
+)
+assert s_va.count(old_va) == 1, "vk_android.c AHB usage anchor mismatch"
+p_va.write_text(s_va.replace(old_va, new_va, 1), encoding="utf-8")
+
+p_vp = Path("src/vulkan/runtime/vk_physical_device.h")
+s_vp = p_vp.read_text(encoding="utf-8")
+old_vp = "   const struct vk_pipeline_cache_object_ops *const *pipeline_cache_import_ops;\n};"
+new_vp = (
+    "   const struct vk_pipeline_cache_object_ops *const *pipeline_cache_import_ops;\n\n"
+    "   uint64_t ahb_vendor_usage_compressed;\n};"
+)
+assert s_vp.count(old_vp) == 1, "vk_physical_device.h anchor mismatch"
+p_vp.write_text(s_vp.replace(old_vp, new_vp, 1), encoding="utf-8")
+
+p_td = Path("src/freedreno/vulkan/tu_device.cc")
+s_td = p_td.read_text(encoding="utf-8")
+old_td = "   device->vk.supported_sync_types = device->sync_types;"
+new_td = (
+    "   device->vk.supported_sync_types = device->sync_types;\n\n"
+    "   if (device->info->chip == A8XX)\n"
+    "      device->vk.ahb_vendor_usage_compressed = 0x10000000ull;"
+)
+assert s_td.count(old_td) == 1, "tu_device.cc supported_sync_types anchor mismatch"
+p_td.write_text(s_td.replace(old_td, new_td, 1), encoding="utf-8")
+print("Patched (Gen8): Android 14-16 UBWC swapchain usage bit (0x10000000) for A8XX")
+PY
+    CHERRY_NOTE=" Gen8 (upstream Mesa 27.0.0-devel: Adreno 810/812/825/829/830/831/840) +17 audited tu/kgsl/a8xx/ir3 patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (upstream Mesa 27.0.0-devel: Adreno 810/812/825/829/830/831/840) +KGSL pwr-constraint."
   fi
@@ -1432,7 +1482,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +91 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +93 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
@@ -1492,7 +1542,216 @@ new_ug = """#ifdef HAS_FREEDRENO
 #endif"""
 p_ug.write_text(s_ug[:m_ug.start()] + new_ug + s_ug[m_ug.end():], encoding="utf-8")
 print("Patched u_gralloc_fallback.c: always-on UBWC detection with numInts >= 2 guard")
+
+# 3e. ARMSX2 6c6e8bc1b6: allocate uncached host-visible memory as KGSL IOCOHERENT cached-coherent
+#     on Adreno 722 (0x43020100) and Adreno 8xx under KGSL (matches Qualcomm stock driver).
+p_td2 = Path("src/freedreno/vulkan/tu_device.cc")
+s_td2 = p_td2.read_text(encoding="utf-8")
+old_cc = "      if (instance->drirc.misc.override_uncached_as_cache_coherent) {"
+new_cc = (
+    "      const bool a722 = (device->dev_id.chip_id & 0xffffffff) == 0x43020100;\n"
+    "      const bool a8xx_kgsl = device->info->chip >= A8XX && is_kgsl(instance);\n"
+    "      if (instance->drirc.misc.override_uncached_as_cache_coherent ||\n"
+    "          a722 || a8xx_kgsl) {"
+)
+assert s_td2.count(old_cc) == 1, "tu_device.cc override_uncached_as_cache_coherent anchor mismatch"
+p_td2.write_text(s_td2.replace(old_cc, new_cc, 1), encoding="utf-8")
+print("Patched tu_device.cc: KGSL IOCOHERENT cached-coherent memory for A722 & A8xx (ARMSX2 6c6e8bc1b6)")
 PY
+
+# 3f. ARMSX2 5f28b1d723: keep grown command-stream BOs across tu_cs_reset() (auto-freed after 128 recordings)
+echo "Applying ARMSX2 5f28b1d723 (keep command-stream BOs across tu_cs_reset)..."
+git apply <<'ARMSX2_CS_BO_PATCH'
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index 57508f82067..aeb01e9994f 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -93,12 +93,12 @@ tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
+ void
+ tu_cs_finish(struct tu_cs *cs)
+ {
+-   for (uint32_t i = 0; i < cs->read_only.bo_count; ++i) {
++   for (uint32_t i = 0; i < cs->read_only.kept_count; ++i) {
+       TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
+       tu_bo_finish(cs->device, cs->read_only.bos[i]);
+    }
+ 
+-   for (uint32_t i = 0; i < cs->read_write.bo_count; ++i) {
++   for (uint32_t i = 0; i < cs->read_write.kept_count; ++i) {
+       TU_RMV(resource_destroy, cs->device, cs->read_write.bos[i]);
+       tu_bo_finish(cs->device, cs->read_write.bos[i]);
+    }
+@@ -168,8 +168,27 @@ tu_cs_add_bo(struct tu_cs *cs, uint32_t size)
+ 
+    struct tu_bo_array *bos = cs->writeable ? &cs->read_write : &cs->read_only;
+ 
++   /* Take a BO kept by tu_cs_reset() if one is large enough. Its contents
++    * are stale, like those of the BO a reset stream starts in.
++    */
++   for (uint32_t i = bos->bo_count; i < bos->kept_count; ++i) {
++      struct tu_bo *kept_bo = bos->bos[i];
++      if (kept_bo->size < (uint64_t) size * sizeof(uint32_t))
++         continue;
++
++      bos->bos[i] = bos->bos[bos->bo_count];
++      bos->bos[bos->bo_count++] = kept_bo;
++
++      cs->start = cs->cur = cs->reserved_end =
++         static_cast<uint32_t *>(kept_bo->map);
++      cs->end = cs->start +
++                tu_sanitize_ib_size(kept_bo->size / sizeof(uint32_t));
++
++      return VK_SUCCESS;
++   }
++
+    /* grow cs->bos if needed */
+-   if (bos->bo_count == bos->bo_capacity) {
++   if (bos->kept_count == bos->bo_capacity) {
+       uint32_t new_capacity = MAX2(4, 2 * bos->bo_capacity);
+       struct tu_bo **new_bos = static_cast<struct tu_bo **>(
+          realloc(bos->bos, new_capacity * sizeof(struct tu_bo *)));
+@@ -201,6 +220,12 @@ tu_cs_add_bo(struct tu_cs *cs, uint32_t size)
+ 
+    TU_RMV(cmd_buffer_bo_create, cs->device, new_bo);
+ 
++   /* The new BO goes after the ones in use; the kept BO in its place moves
++    * to the end.
++    */
++   if (bos->bo_count < bos->kept_count)
++      bos->bos[bos->kept_count] = bos->bos[bos->bo_count];
++   bos->kept_count++;
+    bos->bos[bos->bo_count++] = new_bo;
+ 
+    cs->start = cs->cur = cs->reserved_end = static_cast<uint32_t *>(new_bo->map);
+@@ -541,6 +566,61 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
+    return VK_SUCCESS;
+ }
+ 
++/**
++ * Make the BOs of one array of \a cs ready for the next recording. \a cur is
++ * where the array's next packet would have gone.
++ *
++ * The last BO the recording used is kept and comes first, as it always did:
++ * it is the largest while the stream is still growing. The others are kept
++ * too if tu_cs_add_bo() can hand them out again, that is if they are as large
++ * as the next BO the stream would ask for. A recording that needs more than
++ * one BO of the largest size then takes the rest back instead of allocating
++ * them, and taking the kernel's page faults on them, every time.
++ *
++ * Kept BOs that TU_CS_KEPT_BO_RECORDINGS recordings in a row did not reach
++ * are freed. A reset with nothing recorded is not counted.
++ */
++static void
++tu_cs_reset_bos(struct tu_cs *cs, struct tu_bo_array *bos, uint32_t *cur)
++{
++   if (!bos->bo_count)
++      return;
++
++   const bool recorded =
++      bos->bo_count > 1 || cur != static_cast<uint32_t *>(bos->bos[0]->map);
++   bool free_unused = false;
++
++   if (bos->bo_count == bos->kept_count) {
++      if (recorded)
++         bos->unused_recordings = 0;
++   } else if (recorded &&
++              ++bos->unused_recordings >= TU_CS_KEPT_BO_RECORDINGS) {
++      free_unused = true;
++      bos->unused_recordings = 0;
++   }
++
++   struct tu_bo *last = bos->bos[bos->bo_count - 1];
++   bos->bos[bos->bo_count - 1] = bos->bos[0];
++   bos->bos[0] = last;
++
++   const uint64_t next_size = (uint64_t) cs->next_bo_size * sizeof(uint32_t);
++   uint32_t kept_count = 1;
++   for (uint32_t i = 1; i < bos->kept_count; ++i) {
++      struct tu_bo *bo = bos->bos[i];
++      const bool unused = i >= bos->bo_count;
++
++      if (bo->size < next_size || (unused && free_unused)) {
++         TU_RMV(resource_destroy, cs->device, bo);
++         tu_bo_finish(cs->device, bo);
++      } else {
++         bos->bos[kept_count++] = bo;
++      }
++   }
++
++   bos->kept_count = kept_count;
++   bos->bo_count = 1;
++}
++
+ /**
+  * Reset a command stream to its initial state.  This discards all comand
+  * packets in \a cs, but does not necessarily release all resources.
+@@ -557,33 +637,20 @@ tu_cs_reset(struct tu_cs *cs)
+       return;
+    }
+ 
+-   for (uint32_t i = 0; i + 1 < cs->read_only.bo_count; ++i) {
+-      TU_RMV(resource_destroy, cs->device, cs->read_only.bos[i]);
+-      tu_bo_finish(cs->device, cs->read_only.bos[i]);
+-   }
+-
+-   for (uint32_t i = 0; i + 1 < cs->read_write.bo_count; ++i) {
+-      TU_RMV(resource_destroy, cs->device, cs->read_write.bos[i]);
+-      tu_bo_finish(cs->device, cs->read_write.bos[i]);
+-   }
+-
+    assert(!cs->writeable);
+ 
+-   if (cs->read_only.bo_count) {
+-      cs->read_only.bos[0] = cs->read_only.bos[cs->read_only.bo_count - 1];
+-      cs->read_only.bo_count = 1;
++   /* cs->cur is the read-only array's while the stream is not writeable. */
++   tu_cs_reset_bos(cs, &cs->read_only, cs->cur);
++   tu_cs_reset_bos(cs, &cs->read_write, cs->read_write.start);
+ 
++   if (cs->read_only.bo_count) {
+       cs->start = cs->cur = cs->reserved_end = static_cast<uint32_t *>(cs->read_only.bos[0]->map);
+       cs->end = cs->start + tu_sanitize_ib_size(cs->read_only.bos[0]->size /
+                                                 sizeof(uint32_t));
+    }
+ 
+-   if (cs->read_write.bo_count) {
+-      cs->read_write.bos[0] = cs->read_write.bos[cs->read_write.bo_count - 1];
+-      cs->read_write.bo_count = 1;
+-
++   if (cs->read_write.bo_count)
+       cs->read_write.start = static_cast<uint32_t *>(cs->read_write.bos[0]->map);
+-   }
+ 
+    cs->entry_count = 0;
+ }
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index 4c1bef2f863..b58a3750e1e 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -71,10 +71,22 @@ struct tu_draw_state {
+    bool writeable;
+ };
+ 
++/* A stream that keeps BOs it is not using frees them after this many
++ * recordings in a row that did not need them.
++ */
++#define TU_CS_KEPT_BO_RECORDINGS 128
++
+ struct tu_bo_array {
+    struct tu_bo **bos;
++   /* BOs holding the current recording. */
+    uint32_t bo_count;
++   /* BOs owned: the first bo_count in use, the rest kept from earlier
++    * recordings for tu_cs_add_bo() to hand out again.
++    */
++   uint32_t kept_count;
+    uint32_t bo_capacity;
++   /* Recordings in a row that left kept BOs unused. */
++   uint32_t unused_recordings;
+    uint32_t *start;
+ };
+ 
+ARMSX2_CS_BO_PATCH
 
 # 4. NDK r29 compatibility fixes
 sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void\* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true

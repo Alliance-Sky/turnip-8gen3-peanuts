@@ -8,7 +8,7 @@ Automated Adrenotools Turnip Vulkan driver builds tuned and tested primarily for
 
   * **GPUs:** Snapdragon 8 Gen 3 (750), 8s Gen 3 (735), 8 Gen 2 / G3x Gen 2 (740/A32), 8 Gen 1 / 8+ Gen 1 (730), 7+ Gen 2/3 (725/732), 7 Gen 4 / Q7790 (722), 7 Gen 3 (720), 6 Gen 1 / 7s Gen 2 / 6 Gen 3 (710), 865/870/888 (650/660)
 
-  * **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 91 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
+  * **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 93 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
 
   * **Flags:** `-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=31` / `minApi: 31`)
 
@@ -16,7 +16,7 @@ Automated Adrenotools Turnip Vulkan driver builds tuned and tested primarily for
 
   * **GPUs:** Snapdragon 8 Elite (Adreno 830/831), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 / 7s Gen 4 / 6 Gen 4 (810/812), Adreno 829
 
-  * **Base:** Upstream Mesa `27.0.0-devel` (`b6d490eaa1`, native Adreno 8xx support) + 14 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
+  * **Base:** Upstream Mesa `27.0.0-devel` (`b6d490eaa1`, native Adreno 8xx support) + 17 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
 
   * **Flags:** `-O3 -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=34` / `minApi: 34`, no SVE/SVE2)
 
@@ -59,5 +59,7 @@ Automated Adrenotools Turnip Vulkan driver builds tuned and tested primarily for
 * [whitebelyash](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwhitebelyash%2Fmesa-unified) — `u_gralloc` UBWC detection fix & prior Adreno 8xx (`turnip/gen8`) bringup
 
 * **Peanuts Native** — Emulator & custom Vulkan driver integration (`DriverZip`, `DM_VK_GPU_FLOOR`, UBWC auto-hint)
+
+* **[bmdhacks (`armsx2-turnip`)](https://github.com/bmdhacks/armsx2-turnip)** — Command-stream BO retention (`tu_cs_reset`) & KGSL `IOCOHERENT` cached-coherent memory for A722/A8xx
 
 * **bylaws (`libadrenotools`)** — Android custom Adreno driver loading framework
