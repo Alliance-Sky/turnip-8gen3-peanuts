@@ -1096,6 +1096,36 @@ else
     git diff 51b547df^ 51b547df -- src/freedreno/vulkan/tu_clear_blit.cc | git apply
     echo "Applying scoped cd30db68fc (util/u_idalloc: keep sparse allocations inside their segment)..."
     git diff cd30db68fc^ cd30db68fc -- src/util/u_idalloc.c | git apply
+    echo "Applying upstream MR !47005 d4fa0bb9 + e95c868c (a6xx gen1/gen2 CP_DRAW_INDIRECT_MULTI GMEM hang fix)..."
+    git diff d4fa0bb9^ d4fa0bb9 -- src/freedreno/common/freedreno_dev_info.h src/freedreno/vulkan/tu_cmd_buffer.cc | git apply
+    python3 - <<'PY_INDIRECT'
+from pathlib import Path
+p = Path("src/freedreno/common/freedreno_devices.py")
+s = p.read_text(encoding="utf-8")
+assert s.count("        predicated_binning_quirk = True,\n") == 3, "a6xx gen1/gen2 predicated_binning_quirk count mismatch"
+s = s.replace(
+    "        predicated_binning_quirk = True,\n",
+    "        predicated_binning_quirk = True,\n        indirect_multi_binning_quirk = True,\n",
+)
+old_620 = "                                         predicated_binning_quirk = False)],\n"
+new_620 = (
+    "                                         predicated_binning_quirk = False,\n"
+    "                                         indirect_multi_binning_quirk = False)],\n"
+)
+assert s.count(old_620) == 1, "a620 predicated_binning_quirk anchor mismatch"
+s = s.replace(old_620, new_620, 1)
+old_702 = "            predicated_binning_quirk = False,\n            )\n"
+new_702 = (
+    "            predicated_binning_quirk = False,\n"
+    "            indirect_multi_binning_quirk = False,\n"
+    "            )\n"
+)
+assert s.count(old_702) == 1, "a702 predicated_binning_quirk anchor mismatch"
+s = s.replace(old_702, new_702, 1)
+p.write_text(s, encoding="utf-8")
+print("Patched freedreno_devices.py: indirect_multi_binning_quirk (d4fa0bb9)")
+PY_INDIRECT
+    git diff e95c868c^ e95c868c | git apply
 
     # Audited A6xx/A7xx stability fixes (Banners-Turnip / StevenMXZ / WinNative):
     # - A7xx gen1 (A720/A725/A730): disable has_early_preamble & has_scalar_predicates (prevents hangs/glitches)
@@ -1482,7 +1512,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +93 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +95 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
