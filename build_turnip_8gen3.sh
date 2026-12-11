@@ -63,7 +63,7 @@ else
   git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
   if ! git -C "${SRC_DIR}" rev-parse --verify "${MESA_REF}^{commit}" >/dev/null 2>&1; then
     git -C "${SRC_DIR}" fetch --unshallow origin || git -C "${SRC_DIR}" fetch origin
-  elif ! git -C "${SRC_DIR}" rev-parse --verify "7578f49e1f^{commit}" >/dev/null 2>&1; then
+  elif ! git -C "${SRC_DIR}" rev-parse --verify "ebbab82c3f^{commit}" >/dev/null 2>&1; then
     echo "Fetching latest upstream Mesa commits for cherry-picks..."
     git -C "${SRC_DIR}" fetch --shallow-since="2026-10-01" origin main
   fi
@@ -169,6 +169,11 @@ if [ "${VARIANT}" = "gen8" ]; then
       061fcb83eb # nir/algebraic: optimize ixor/ior(cmp, ncmp) -> true
       7752a81fbd # nir/algebraic: optimize fsub(fadd)/fadd(fsub) late
       e3386e5db1 # nir/algebraic: optimize bcsel(a, inot(b), b) -> ixor(a, b)
+      # Additional 4 audited zero-risk ir3/nir/tu compile-time & perf cherry-picks
+      df4ac9017f # ir3: keep separate dominance stacks in merge_sets_interfere
+      ebbab82c3f # nir: Stop iterating everything when lowering halt to return
+      8086086e8f # nir/opt_intrinsics: optimize more bitwise alu of inverse_ballot
+      f657bc3863 # tu: Lower optimalBufferCopy{Offset,RowPitch}Alignment
     )
     for sha in "${GEN8_CHERRY_PICKS[@]}"; do
       echo "Cherry-picking (Gen8) ${sha}..."
@@ -1022,7 +1027,7 @@ A8XX_VBO_PATCH
     /* VkEvent BO suballocator.  Synchronized by event_mutex.
      */
 A8XX_IB_CACHE_PATCH
-    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +93 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +97 audited tu/kgsl/a8xx/ir3 perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" Gen8 (turnip/gen8: Adreno 810/812/825/829/830/840) +KGSL pwr-constraint."
   fi
@@ -1111,6 +1116,12 @@ else
       7752a81fbd # nir/algebraic: optimize fsub(fadd)/fadd(fsub) late
       e3386e5db1 # nir/algebraic: optimize bcsel(a, inot(b), b) -> ixor(a, b)
       c534b8df83 # freedreno: update SP_DBG_ECO_CNTL magic reg value on A740
+      # Additional 5 audited zero-risk ir3/nir/tu compile-time, perf & A7xx gen1 quirk cherry-picks
+      df4ac9017f # ir3: keep separate dominance stacks in merge_sets_interfere
+      ebbab82c3f # nir: Stop iterating everything when lowering halt to return
+      8086086e8f # nir/opt_intrinsics: optimize more bitwise alu of inverse_ballot
+      f657bc3863 # tu: Lower optimalBufferCopy{Offset,RowPitch}Alignment
+      51310ddae8 # ir3: Implement QCTDD07824087 quirk on a7xx gen1
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
@@ -1508,7 +1519,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +80 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +85 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
