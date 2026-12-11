@@ -64,7 +64,7 @@ else
   git -C "${SRC_DIR}" cherry-pick --abort 2>/dev/null || true
   if ! git -C "${SRC_DIR}" rev-parse --verify "${MESA_REF}^{commit}" >/dev/null 2>&1; then
     git -C "${SRC_DIR}" fetch --unshallow origin || git -C "${SRC_DIR}" fetch origin
-  elif ! git -C "${SRC_DIR}" rev-parse --verify "ebbab82c3f^{commit}" >/dev/null 2>&1; then
+  elif ! git -C "${SRC_DIR}" rev-parse --verify "d1ceff6dcc^{commit}" >/dev/null 2>&1; then
     echo "Fetching latest upstream Mesa commits for cherry-picks..."
     git -C "${SRC_DIR}" fetch --shallow-since="2026-10-01" origin main
   fi
@@ -1028,6 +1028,13 @@ else
       8086086e8f # nir/opt_intrinsics: optimize more bitwise alu of inverse_ballot
       f657bc3863 # tu: Lower optimalBufferCopy{Offset,RowPitch}Alignment
       51310ddae8 # ir3: Implement QCTDD07824087 quirk on a7xx gen1
+      # Additional 6 audited zero-risk KGSL/LRZ/ir3 stability cherry-picks
+      df911094d3 # tu/kgsl: Actually pass KGSL_MEMFLAGS_FORCE_32BIT to the kernel
+      b10b47de3d # tu/kgsl: Fall back to a 256 GiB VA size without KGSL_PROP_GPU_VA64_SIZE
+      50623f710a # tu: Disable LRZ for imported depth images
+      71b1ea6361 # ir3/cf: only fold when all uses convert to the same size
+      d1ceff6dcc # ir3: Add missing icsel_eqz to lower_bit_size
+      c0eb605afd # ir3/sched: order kills after bary.f's with DAG edges
     )
     for sha in "${CHERRY_PICKS[@]}"; do
       echo "Cherry-picking ${sha}..."
@@ -1425,7 +1432,7 @@ assert s_at.count(old_at) == 1, "tu_autotune.cc gmem_bandwidth anchor mismatch"
 p_at.write_text(s_at.replace(old_at, new_at, 1), encoding="utf-8")
 print("Patched: Droid-Deck autotune_bandwidth (11 -> 10)")
 PY
-    CHERRY_NOTE=" +85 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
+    CHERRY_NOTE=" +91 audited tu/ir3/a6xx/a7xx perf/stability patches +KGSL pwr-constraint."
   else
     CHERRY_NOTE=" +KGSL pwr-constraint."
   fi
