@@ -1,15 +1,15 @@
 # Turnip for Peanuts Native
 
-Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanuts Native** on Qualcomm Adreno GPUs (`DriverZip` / `GpuDriver` / `libadrenotools`).
+Automated Adrenotools Turnip Vulkan driver builds tuned and tested primarily for **Peanuts Native** on Qualcomm Adreno GPUs (`DriverZip` / `GpuDriver` / `libadrenotools`), with standard `schemaVersion: 1` Adrenotools packaging and zero Peanuts-only runtime dependencies so they also work with other Android native ports and `libadrenotools`-based apps.
 
 ## Release Variants
 - **`Turnip-Peanuts-A6xx-A7xx-*.zip` (Adreno 6xx / 7xx ONLY):**
   - **GPUs:** Snapdragon 8 Gen 3 (750), 8s Gen 3 (735), 8 Gen 2 / G3x Gen 2 (740/A32), 8 Gen 1 / 8+ Gen 1 (730), 7+ Gen 2/3 (725/732), 7 Gen 4 / Q7790 (722), 7 Gen 3 (720), 6 Gen 1 / 7s Gen 2 / 6 Gen 3 (710), 865/870/888 (650/660)
-  - **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 80 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
+  - **Base:** Mesa `2648b2059f` (`Turnip 27.0.0-R2`, verified clean on Adreno 7xx in Peanuts Native `KnownDrivers.java`) + 85 audited upstream `tu`/`ir3`/`nir` & A722 stability, perf & occlusion-query patches
   - **Flags:** `-O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=31` / `minApi: 31`)
 - **`Turnip-Peanuts-A8xx-Gen8-*.zip` (Adreno 8xx / Gen 8):**
   - **GPUs:** Snapdragon 8 Elite (Adreno 830), 8 Elite Gen 5 (840), 8s Gen 4 (825), 7s Gen 3 / 7s Gen 4 / 6 Gen 4 (810/812), Adreno 829
-  - **Base:** [`whitebelyash/mesa-unified`](https://github.com/whitebelyash/mesa-unified) (`turnip/gen8`, the Gen 8 stack behind Turnip Gen8 V39) + 93 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
+  - **Base:** [whitebelyash/mesa-unified](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwhitebelyash%2Fmesa-unified) (`turnip/gen8`, the Gen 8 stack behind Turnip Gen8 V39) + 97 audited `tu`/`kgsl`/`a8xx`/`ir3` patches + Peanuts Native tunings
   - **Flags:** `-O3 -march=armv8.6-a+fp16+dotprod -mtune=cortex-x4 -fno-plt -fno-math-errno -fno-trapping-math -fno-rtti -flto=full -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed` (`SDK_VER=34` / `minApi: 34`, no SVE/SVE2)
 
 ## Peanuts Native Tunings (Both Variants)
@@ -24,10 +24,15 @@ Automated Adrenotools Turnip Vulkan driver builds tuned specifically for **Peanu
 2. Download the matching `.zip` for your GPU from the GitHub Release (or workflow artifact).
 3. In **Peanuts Native**: **Settings → GPU driver → Install… → Pick a zip…** and select the downloaded `.zip`.
 
+## Peanuts Native Tips & Troubleshooting
+- **Leave `Classic render passes` OFF on Turnip:** `DM_VK_CLASSIC_RP=1` is intended for Qualcomm's stock driver; Turnip uses dynamic rendering natively.
+- **Small-GMEM GPUs (A710 / A720 / A722 / A810 / A812 / A829):** Default to `sysmem` to prevent GMEM flicker and binning stalls. To test GMEM per-game, add `TU_DEBUG=gmem` in **Game settings → Extra environment**.
+- **GPU-bound low-end Adreno 6xx (e.g. Adreno 619):** Switch **Game settings → Upscaler** from `SGSR 1` to `Bilinear` or `Nearest neighbor`, and test `DM_VK_CHUNK_PASS=0`, `DM_VK_CHUNK=600`, or `DM_VK_OCCLUSION=0` in **Extra environment**.
+
 ## Credits
 - **Alliance Sky** — Repository owner, build maintainer, Peanuts Native tunings, and Snapdragon 8 Gen 3 (Adreno 750) PGO profile data
 - **cLancy** — Snapdragon 870 (Adreno 650) PGO profile data
 - **Mesa / Freedreno / Turnip Developers** — Upstream Turnip Vulkan driver (`tu`, `ir3`, `nir`, `kgsl`)
-- **[whitebelyash](https://github.com/whitebelyash/mesa-unified)** — `mesa-unified` (`turnip/gen8`) base for Adreno 8xx / Gen 8 builds
+- **[whitebelyash](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fwhitebelyash%2Fmesa-unified)** — `mesa-unified` (`turnip/gen8`) base for Adreno 8xx / Gen 8 builds
 - **Peanuts Native** — Emulator & custom Vulkan driver integration (`DriverZip`, `DM_VK_GPU_FLOOR`, UBWC auto-hint)
 - **bylaws (`libadrenotools`)** — Android custom Adreno driver loading framework
